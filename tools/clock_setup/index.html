@@ -22,10 +22,13 @@
 <section><div class="section-title"><span>03</span><h2>Wi-Fi <small>R4 WiFi</small></h2></div>
 <p id="wifi-state" class="hint">Wi-Fi settings are available after connecting an R4 WiFi.</p>
 <form id="wifi-form"><label>Network name (SSID)<input id="ssid" maxlength="32" autocomplete="off" data-wifi></label><label>Password<input id="password" type="password" maxlength="64" autocomplete="new-password" data-wifi></label><label class="check"><input id="open-network" type="checkbox" data-wifi> This network has no password</label><div class="row actions"><button type="submit" data-wifi>Save Wi-Fi</button><button type="button" id="clear-wifi" class="quiet" data-wifi>Forget network</button></div></form>
+<div class="row actions" id="wifi-controls" hidden><button id="wifi-toggle" class="quiet">Turn off Wi-Fi</button><button id="wifi-pair" class="quiet">Show access key</button></div>
+<p id="wifi-key" class="hint" hidden></p>
 <p class="hint">Use a 2.4 GHz network. Credentials are sent over USB and stored on the Arduino; they are never saved by this tool. NTP syncs at startup and hourly while connected.</p></section>
 <section><div class="section-title"><span>04</span><h2>Meter calibration</h2></div>
 <div class="wizard-intro"><p>Match the needles to known reference marks with a guided calibration. The clock keeps time in the background; only Save changes your calibration.</p>
-<label class="check"><input id="wiz-seconds" type="checkbox" data-connected> I have a seconds meter connected (Rev 2)</label>
+<label class="check"><input id="wiz-seconds" type="checkbox" data-connected> Include a connected seconds meter (Rev 2)</label>
+<p class="hint" id="seconds-calibration-state">Select this before starting the wizard to calibrate and enable seconds.</p>
 <button id="wiz-start" data-connected>Start calibration wizard</button><p id="wiz-availability" class="hint">Connect the clock to begin.</p></div>
 <div id="wizard" hidden aria-live="polite">
 <div class="wizard-progress"><span id="wiz-progress"></span><strong id="wiz-title"></strong></div><p id="wiz-instructions"></p>

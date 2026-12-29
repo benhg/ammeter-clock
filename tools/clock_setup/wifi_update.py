@@ -6,7 +6,7 @@ import shutil
 import sys
 
 WIFI_FIRMWARE = '0.6.1'  # Qualified on the assembled clock; not an untested latest version.
-CALIBRATION_KEYS = ('hour_scale','minute_scale','second_scale','seconds_enabled','offset','dst','enabled','timezone_name','wifi_configured')
+CALIBRATION_KEYS = ('hour_scale','minute_scale','second_scale','seconds_enabled','offset','dst','enabled','timezone_name','wifi_configured','wifi_enabled')
 
 def state_path():
     if sys.platform == 'darwin':base=Path.home()/'Library/Application Support'

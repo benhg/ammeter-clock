@@ -19,7 +19,11 @@ async function api(path, body) {
 }
 function controls(){
   document.querySelectorAll('[data-connected]').forEach(e=>e.disabled=!connected||busy||flashing);
-  document.querySelectorAll('[data-wifi]').forEach(e=>e.disabled=!connected||!status?.wifi_supported||busy||flashing);
+  document.querySelectorAll('[data-wifi]').forEach(e=>e.disabled=!connected||!status?.wifi_supported||status?.wifi_enabled===false||busy||flashing);
+  const wifiControls=connected&&status?.wifi_supported&&('wifi_enabled' in status);
+  $('wifi-controls').hidden=!wifiControls;
+  for(const id of ['wifi-toggle','wifi-pair']) $(id).disabled=!wifiControls||busy||flashing;
+  if(!connected)$('wifi-key').hidden=true;
   for(const id of ['connect','flash','refresh','board','port']) $(id).disabled=busy||flashing;
   $('disconnect').disabled=!connected||busy||flashing;
   if(webMode){$('flash').hidden=true;$('quit').hidden=true;}
@@ -31,20 +35,28 @@ function controls(){
     document.querySelectorAll('section:not(:has(#wizard)) [data-connected], section:not(:has(#wizard)) [data-wifi], #advanced-calibration [data-connected]').forEach(e=>e.disabled=true);
     $('flash').disabled=true;
   }
-  $('password').disabled=!connected||!status?.wifi_supported||busy||flashing||$('open-network').checked||status?.cal_active;
+  $('password').disabled=!connected||!status?.wifi_supported||status?.wifi_enabled===false||busy||flashing||$('open-network').checked||status?.cal_active;
 }
 function render(s, loadFields=false){
+  if(loadFields||status?.seconds_enabled!==s.seconds_enabled||(status?.cal_active&&!s.cal_active))
+    $('wiz-seconds').checked=Boolean(s.seconds_enabled);
   status=s; connected=true;
   $('clock').textContent=s.time_valid ? new Date(s.local_epoch*1000).toISOString().slice(11,19) : '— : — : —';
   $('source').textContent= s.time_valid ? `${s.board} · ${s.source==='ntp'?'NTP synchronized':s.source==='buttons'?'Set with buttons':'Set from computer'}${s.manual_override?' · NTP paused until restart':''}` : `${s.board} · waiting for time`;
   $('wifi-state').textContent=!s.wifi_supported?'Uno R3 has no onboard Wi-Fi. Use computer time or the buttons.':s.wifi_connected?'Connected to Wi-Fi. '+(s.manual_override?'NTP is paused.':s.source==='ntp'?'NTP has set the clock.':'Waiting for an NTP reply.') : s.wifi_configured?'Network saved; waiting for Wi-Fi connection.':'No network configured.';
+  if(s.wifi_setup)$('wifi-state').textContent='Join '+s.wifi_setup_ssid+' with the access key, then open http://'+s.wifi_ip+'/';
+  if(s.wifi_connected&&s.wifi_enabled)$('wifi-state').textContent+=' Clock settings: http://'+s.wifi_ip+'/';
+  if(s.wifi_join_failed)$('wifi-state').textContent='The clock could not join the network. Check the credentials and 2.4 GHz access.';
+  if(s.wifi_joining)$('wifi-state').textContent='Connecting to Wi-Fi…';
+  if(s.wifi_enabled===false)$('wifi-state').textContent='Wi-Fi is off. The clock is available over USB.';
+  $('wifi-toggle').textContent=s.wifi_enabled===false?'Turn on Wi-Fi':'Turn off Wi-Fi';
   $('output-state').textContent=!s.dac_ready?'DAC is not responding. Outputs cannot be verified; check hardware and restart.':s.enabled?(s.time_valid?'Meters enabled.':'Meters enabled in settings, held at zero until time is set.'):'Meters disabled; zero output requested.';
+  $('seconds-calibration-state').textContent=s.seconds_enabled?`Seconds meter enabled. Saved full-scale code ${s.second_scale}.`:'Seconds meter disabled. Select the checkbox before starting calibration to include it.';
   if(s.test_active)$('output-state').textContent=`Test pattern: hours ${s.test_hour}/12 · minutes ${s.test_minute}/60${s.seconds_enabled?` · seconds ${s.test_minute}/60`:""}. Returns to the current time automatically.`;
   $('test-hint').textContent=('test_active' in s)?'With meters enabled, sweep hours 0–12 and minutes 0–60 over 61 seconds, then return to the current time. Calibration and saved time are unchanged. Either physical button also stops the test.':'Flash firmware 0.2.2 or newer to use the test pattern.';
   if(s.cal_timeout)notice('Calibration timed out. Outputs are held at zero; start again or enable meters to resume.',true);
   wizardRender(s);
   if(loadFields){
-    $('wiz-seconds').checked=Boolean(s.seconds_enabled);
     $('hour-scale').value=s.hour_scale; $('minute-scale').value=s.minute_scale;
     const value=`${s.offset},${s.dst}`;
     $('zone').value=Array.from($('zone').options).some(o=>o.value===value)?value:'custom';
@@ -76,8 +88,22 @@ $('disconnect').onclick=()=>run(async()=>{if(status?.cal_active)await cal('cance
 $('save-zone').onclick=()=>run(()=>command(zoneData()),'Timezone saved.');
 $('set-time').onclick=()=>run(async()=>{await command(zoneData());await command({action:'time',epoch:Math.floor(Date.now()/1000)});},'Clock set from this computer. NTP is paused until restart or Resume NTP.');
 $('sync').onclick=()=>run(()=>command({action:'sync'}),'NTP resumed. The clock will sync when Wi-Fi is connected.');
-$('wifi-form').onsubmit=e=>{e.preventDefault();run(async()=>{await command({action:'wifi',ssid:$('ssid').value,password:$('open-network').checked?'':$('password').value});$('password').value='';},'Wi-Fi settings saved on the Arduino. Connecting may take a minute.');};
+$('wifi-form').onsubmit=e=>{e.preventDefault();run(async()=>{await command({action:'wifi',ssid:$('ssid').value,password:$('open-network').checked?'':$('password').value});$('password').value='';},'Wi-Fi settings sent. Check the connection status above.');};
 $('clear-wifi').onclick=()=>run(async()=>{await command({action:'wifi_clear'});$('ssid').value='';$('password').value='';},'Network credentials erased from the clock configuration.');
+$('wifi-toggle').onclick=()=>{
+  const enabled=status.wifi_enabled===false;
+  if(!enabled&&!confirm('Turn off Wi-Fi and the clock’s settings page? You can turn Wi-Fi on here over USB.'))return;
+  run(()=>command({action:'wifi_enabled',enabled}),enabled?'Wi-Fi enabled.':'Wi-Fi is off.');
+};
+let hideKey;
+$('wifi-pair').onclick=()=>run(async()=>{
+  const pair=await api('wifi_pair');
+  const display=$('wifi-key');
+  display.textContent='Setup network '+pair.setup_ssid+' · Access key '+pair.setup_key;
+  display.hidden=false;
+  clearTimeout(hideKey);
+  hideKey=setTimeout(()=>{display.hidden=true;display.textContent='';},45000);
+});
 $('save-scale').onclick=()=>run(()=>command({action:'scale',hour:Number($('hour-scale').value),minute:Number($('minute-scale').value)}),'Calibration saved.');
 $('enable').onclick=()=>{if(!$('calibrated').checked){notice('Check the meter wiring, ratings, and calibration before enabling.',true);return;}run(()=>command({action:'output',enabled:true}),'Meter outputs enabled.');};
 $('disable').onclick=()=>run(()=>command({action:'output',enabled:false}),'Meter outputs disabled.');
@@ -124,7 +150,8 @@ function wizardRender(s){
 }
 async function cal(operation,values={}){return command({action:'calibration',operation,...values});}
 async function wizardGo(step){
-  await cal('target',step==='zero'?{hour:0,minute:0,second:0}:step==='verify'?{hour:6,minute:15,second:45}:{hour:12,minute:30,second:30});
+  await cal('target',step==='zero'?{hour:0,minute:0,second:0}:step==='verify'?
+    {hour:6,minute:15,second:status.draft_seconds_enabled?45:0}:{hour:12,minute:30,second:status.draft_seconds_enabled?30:0});
   wizardStep=step;$('wiz-reading').value='';wizardRender(status);
 }
 $('wiz-start').onclick=()=>run(async()=>{wizardStep='zero';await cal('begin',{seconds:$('wiz-seconds').checked});},'Calibration started. All outputs are held at zero.');

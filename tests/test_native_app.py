@@ -21,11 +21,17 @@ class Device:
         self.commands.append(data)
         if data['action']=='calibration':
             op=data['operation']
-            if op=='begin':self.original=dict(self.s);self.s.update(cal_active=True,draft_hour=3719,draft_minute=3413,draft_second=3360,draft_seconds_enabled=data['seconds'])
-            if op=='target':self.s.update(cal_hour=data['hour'],cal_minute=data['minute'],cal_second=data['second'])
+            if op=='begin':self.original=dict(self.s);self.s.update(cal_active=True,draft_hour=self.s['hour_scale'],draft_minute=self.s['minute_scale'],draft_second=self.s['second_scale'],draft_seconds_enabled=data['seconds'])
+            if op=='target':self.s.update(cal_hour=data['hour'],cal_minute=data['minute'],cal_second=data['second'],test_active=False)
             if op=='scale':self.s.update(draft_hour=data['hour'],draft_minute=data['minute'],draft_second=data['second'])
+            if op=='sweep':self.s.update(test_active=True)
             if op=='cancel':self.s=dict(self.original)
-            if op=='save':self.s.update(cal_active=False,hour_scale=self.s['draft_hour'],minute_scale=self.s['draft_minute'])
+            if op=='save':self.s.update(cal_active=False,test_active=False,hour_scale=self.s['draft_hour'],minute_scale=self.s['draft_minute'],
+                                        second_scale=self.s['draft_second'],seconds_enabled=self.s['draft_seconds_enabled'])
+        if data['action']=='wifi_enabled':
+            self.s.update(wifi_enabled=data['enabled'],wifi_connected=data['enabled'])
+        if data['action']=='seconds':
+            self.s['seconds_enabled']=data['enabled']
         return dict(self.s)
     def flash(self,port,board):self.commands.append(('flash',port,board));self.close();self.job={'state':'done','log':'Installed'};return {}
     def job_state(self):return dict(self.job)
@@ -72,6 +78,16 @@ class NativeTests(unittest.TestCase):
         self.click(self.w.scan_btn);self.assertEqual(self.w.ssid.count(),2)
         self.w.ssid.setCurrentIndex(1);self.w.ssid.activated.emit(1);self.assertTrue(self.w.open_network.isChecked())
         self.click(self.w.wifi_save);self.assertEqual(self.device.commands[-2],dict(action='wifi',ssid='Open WiFi',password=''));self.assertEqual(self.device.commands[-1],dict(action='sync'))
+    def test_seconds_toggle_keeps_the_saved_scale(self):
+        self.connect()
+        scale=self.w.state['second_scale']
+        self.click(self.w.seconds_toggle)
+        self.assertEqual(self.device.commands[-1],dict(action='seconds',enabled=True))
+        self.assertEqual(self.w.seconds_toggle.text(),'Turn off seconds hand')
+        self.click(self.w.seconds_toggle)
+        self.assertFalse(self.w.state['seconds_enabled'])
+        self.assertEqual(self.w.state['second_scale'],scale)
+
     def test_wizard(self):
         self.connect();self.click(self.w.cal_start);self.assertTrue(self.w.state['cal_active']);self.assertIn('All outputs are zero',self.w.cal_text.text())
         self.click(self.w.next);self.assertEqual(self.device.commands[-1]['hour'],12)
@@ -81,6 +97,32 @@ class NativeTests(unittest.TestCase):
         self.w.sweep_seconds.setValue(10);self.click(self.w.sweep_btn);self.assertEqual(self.device.commands[-1]['operation'],'sweep');self.assertEqual(self.device.commands[-1]['duration'],10)
         self.click(self.w.save);self.assertFalse(self.w.state['cal_active']);self.assertEqual(self.w.state['hour_scale'],3694)
         self.click(self.w.cal_start);self.click(self.w.cancel);self.assertFalse(self.w.state['cal_active'])
+    def test_seconds_reference_correction_sweep_save_and_cancel(self):
+        self.connect()
+        self.w.seconds.setChecked(True)
+        self.click(self.w.cal_start)
+        for _ in range(3):self.click(self.w.next)
+        self.assertIn('second needle to 30',self.w.cal_text.text())
+        self.assertEqual(self.device.commands[-1]['second'],30)
+        self.w.cal_reading.setValue(28)
+        self.click(self.w.cal_match)
+        self.assertEqual(self.device.commands[-1],dict(action='calibration',operation='scale',hour=3719,minute=3413,second=3600))
+        self.click(self.w.next)
+        self.assertFalse(self.w.hold_s.isHidden())
+        self.w.hold_s.setValue(50)
+        self.click(self.w.hold_btn)
+        self.click(self.w.sweep_btn)
+        self.click(self.w.stop_btn)
+        self.assertEqual(self.device.commands[-1]['second'],50)
+        self.click(self.w.save)
+        self.assertTrue(self.w.state['seconds_enabled'])
+        self.assertEqual(self.w.state['second_scale'],3600)
+        self.assertIn('3600',self.w.seconds_status.text())
+        self.w.seconds.setChecked(False)
+        self.click(self.w.cal_start)
+        self.click(self.w.cancel)
+        self.assertTrue(self.w.state['seconds_enabled'])
+        self.assertEqual(self.w.state['second_scale'],3600)
     def test_first_time_install_is_separate(self):
         self.w.refresh();self.wait();self.assertTrue(self.w.connect_btn.isEnabled());self.assertTrue(self.w.flash_btn.isEnabled());self.assertIsNone(self.w.state)
         with patch.object(QtWidgets.QMessageBox,'question',return_value=QtWidgets.QMessageBox.Yes):self.click(self.w.flash_btn)
@@ -94,6 +136,22 @@ class NativeTests(unittest.TestCase):
 
     def test_old_firmware_manual_wifi_still_works(self):
         del self.device.s['wifi_scan_supported'];self.connect();self.assertTrue(self.w.scan_btn.isEnabled());self.assertIn('Update firmware',self.w.scan_btn.text());self.assertTrue(self.w.wifi_save.isEnabled())
+
+    def test_wifi_disable_and_reenable_over_usb(self):
+        self.device.s.update(wifi_enabled=True,wifi_ip='10.0.0.223',wifi_configured=True)
+        self.connect()
+        self.assertIn('http://10.0.0.223/',self.w.wifi_address.text())
+        self.assertTrue(self.w.wifi_toggle.isEnabled())
+        with patch.object(QtWidgets.QMessageBox,'question',return_value=QtWidgets.QMessageBox.Yes):
+            self.click(self.w.wifi_toggle)
+        self.assertEqual(self.device.commands[-1],dict(action='wifi_enabled',enabled=False))
+        self.assertEqual(self.w.wifi_toggle.text(),'Turn on Wi-Fi')
+        self.assertIn('USB',self.w.wifi_status.text())
+        self.assertFalse(self.w.scan_btn.isEnabled())
+        self.assertFalse(self.w.sync_btn.isEnabled())
+        self.click(self.w.wifi_toggle)
+        self.assertEqual(self.device.commands[-1],dict(action='wifi_enabled',enabled=True))
+        self.assertTrue(self.w.wifi_save.isEnabled())
 
     def test_ntp_resume_disabled_only_when_already_active(self):
         self.connect();self.assertFalse(self.w.sync_btn.isEnabled())

@@ -25,6 +25,13 @@ const ClockUSB=require('../tools/clock_setup/web_serial.js');
   const status=await usb.connect('choose');assert.equal(status.protocol,1);
   await Promise.all([usb.request('TIME 1793215800'),usb.request('STATUS')]);
   assert.deepEqual(writes,['STATUS\n','TIME 1793215800\n','STATUS\n']);
+  writes.length=0;
+  await usb.api('command',{action:'calibration',operation:'begin',seconds:true});
+  await usb.api('command',{action:'calibration',operation:'target',hour:6,minute:15,second:45});
+  await usb.api('command',{action:'calibration',operation:'scale',hour:3719,minute:3413,second:3600});
+  await usb.api('command',{action:'calibration',operation:'save'});
+  assert.deepEqual(writes,['CAL BEGIN 1\n','STATUS\n','CAL TARGET 6 15 45\n','STATUS\n',
+    'CAL SCALE 3719 3413 3600\n','STATUS\n','CAL SAVE\n','STATUS\n']);
   await usb.close();assert.equal(released,2);assert.equal(closed,1);
   assert.equal(usb.port,null);
   console.log('PASS: Web Serial encoding, validation, chooser, framing, request serialization, and close');

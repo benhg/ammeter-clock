@@ -7,8 +7,14 @@ under [hardware/rev2](hardware/rev2/README.md), with its own fabrication archive
 Rev 2 passes ERC, DRC, netlist, Uno geometry and interface simulations; its new
 mechanicals and seconds channel still need a physical prototype.
 
-[Clock Setup](https://benhg.github.io/ammeter-clock/) configures time, timezone,
-Wi-Fi and calibration over USB. [Download a desktop app](https://github.com/benhg/ammeter-clock/releases)
+With Uno R4 WiFi, start with the clock's setup card and a browser. The clock
+hosts its settings page over Wi-Fi by default.
+[Clock-hosted setup instructions](tools/clock_setup/README.md#settings-over-wi-fi-on-uno-r4-wifi)
+
+[Clock Setup](https://benhg.github.io/ammeter-clock/) also configures time, timezone,
+Wi-Fi and calibration over USB.
+
+[Download a desktop app](https://github.com/benhg/ammeter-clock/releases)
 for Windows, macOS or Linux to flash firmware as well. The native desktop app uses Qt Widgets and includes Python and Arduino CLI;
 first flash downloads board support. Firmware installation is separate from connecting.
 

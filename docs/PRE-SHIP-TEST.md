@@ -37,6 +37,38 @@ https://support.arduino.cc/hc/en-us/articles/9670986058780-Update-the-connectivi
    staff network credentials. Explain that R4 needs customer Wi-Fi setup after a
    power loss; without an RTC it cannot retain time while unpowered.
 
+## R4 clock-hosted settings
+
+1. With no saved network and Wi-Fi enabled, use USB to show the clock's access
+   key. Join the setup network from a phone and open `http://192.168.4.1/`.
+2. Save a timezone in the browser and verify it over USB. Start and cancel a
+   calibration draft in the browser and confirm the previous scales are retained.
+3. Submit a wrong network password. Verify the setup network comes back and the
+   browser reports failure. Then use the correct password, note the address and
+   continue on home Wi-Fi. Open that address on the home network, unlock with
+   the access key, and check that the clock synchronizes over NTP.
+4. Turn off Wi-Fi in the browser. Confirm the page and setup network are gone.
+   Remove all power, restart, and verify Wi-Fi stays off and USB works. Turn it
+   back on over USB and verify the clock rejoins the saved network.
+
+### Pack a setup card for each clock
+
+With USB connected, choose **Wi-Fi → Show access key** in Clock Setup or send
+`WIFI_PAIR` over USB. Copy these three items onto a card or label packed with
+that clock. Keep the device's password out of shared test logs.
+
+| Card field | What to print |
+| --- | --- |
+| Setup Wi-Fi name (SSID) | The exact `setup_ssid` for this clock |
+| Wi-Fi password / browser access key | The exact `setup_key` for this clock. It serves both purposes |
+| Setup URL | `http://192.168.4.1/` |
+
+The customer can power on the clock, join its Wi-Fi using the card, and open the
+URL in a browser. After acceptance, use `WIFI_CLEAR` to remove the test network.
+Leave Wi-Fi on, power-cycle the clock, and verify a phone can reach the setup
+page using the packed card. For USB recovery, **Show access key** displays the
+same details for that unit.
+
 ## Observed NTP issue
 
 The bench R4 initially reported connectivity firmware 0.2.1 and failed at UDP

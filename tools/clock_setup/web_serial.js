@@ -102,6 +102,9 @@ class ClockUSB {
         return `WIFI ${this.hex(data.ssid,32,false)} ${this.hex(password,64)}`;
       }
       case 'wifi_clear':return 'WIFI_CLEAR';
+      case 'wifi_enabled':
+        if(typeof data.enabled!=='boolean')throw new Error('Invalid Wi-Fi setting.');
+        return 'WIFI_ENABLE '+Number(data.enabled);
       case 'sync':return 'SYNC';
       default:throw new Error('Unknown clock action.');
     }
@@ -110,6 +113,7 @@ class ClockUSB {
     if(path==='boards')return this.boards();
     if(path==='connect')return this.connect(data.port);
     if(path==='disconnect'){await this.close();return {};}
+    if(path==='wifi_pair')return this.request('WIFI_PAIR');
     if(path==='command'){const command=ClockUSB.command(data);if(command!=='STATUS')await this.request(command);return this.request('STATUS');}
     throw new Error('Firmware flashing is available in the downloaded desktop app.');
   }

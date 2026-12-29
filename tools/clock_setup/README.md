@@ -4,7 +4,52 @@ Qt Widgets application for Windows, macOS and Linux. There is no embedded browse
 localhost server, HTTP API or browser tab. USB and Arduino CLI operations run in a
 background worker, with native controls for configuration and calibration.
 
-## Customer flow
+## Settings over Wi-Fi on Uno R4 WiFi
+
+Wi-Fi is on by default. A clock with no saved home network starts its own setup
+network. You can set it up with a phone or computer and a browser.
+
+1. Power on the clock. Open Wi-Fi settings on your phone or computer and join the
+   **setup SSID** on the clock's setup card or label. Use the **Wi-Fi password /
+   browser access key** printed there. If your device reports that the network
+   has no internet, stay connected.
+2. Open the **setup URL** on the card, **http://192.168.4.1/**. Use the page to set
+   time and timezone, resume NTP, calibrate and test the meters, and control the
+   outputs. The clock applies the same settings over Wi-Fi and USB.
+3. To move the clock onto your regular network, enter its 2.4 GHz network name and
+   password and choose **Test and save network**. The setup network briefly goes away
+   while the clock tests the connection. If your device switches networks, rejoin
+   the clock's setup network and reopen the page. On failure, correct the details
+   and try again. The previous saved network is kept until the test succeeds.
+4. Copy the displayed home-network address and select **Continue on home Wi-Fi**.
+   Switch your phone or computer back to your regular Wi-Fi and open that address.
+   Use the clock's access key to unlock the page there. If DHCP assigns a different
+   address, look for the clock in the router's connected devices or use the address
+   shown in the USB setup tool. If the clock cannot connect to its saved network,
+   it brings back its setup network. You can also start the setup network over USB.
+
+Each clock ships with its own SSID and access key. If the card or label is
+missing, connect the clock over USB and choose **Wi-Fi → Show access key**.
+The USB app also restores access after you turn Wi-Fi off.
+
+After signing in, use **Wi-Fi → Change clock password** to choose your own
+password. It unlocks the web page and joins the clock’s setup Wi-Fi. If you
+change it while on the setup network, reconnect with the new password. Forget
+the network first if your device still tries the old one. The setup card shows
+the original password. **Show access key** over USB displays the current one.
+
+Use the page on trusted local networks. The direct setup network is password
+protected and is where you enter home-network credentials. The web page uses
+local HTTP. Keep the access key private and avoid forwarding the clock's web port
+to the internet. Home-network credentials never appear in status responses or the
+web page.
+
+**Turn off Wi-Fi** in the clock's web page or the USB setup tool leaves the clock
+USB-only across restarts. In the USB setup tool's **Wi-Fi** tab, select **Turn on
+Wi-Fi** to restore networking. The clock will try the saved network or start its
+setup network if it has none.
+
+## Setup over USB
 
 1. Plug the Uno into USB. Select its USB device in the **USB connection** panel.
    If clock firmware is already installed, click **Connect** immediately.
@@ -15,11 +60,14 @@ background worker, with native controls for configuration and calibration.
 4. In **Wi-Fi**, search nearby networks, select one or type a hidden network name.
    Search uses the R4 radio and requires firmware 0.4.0. Older firmware still accepts
    manually entered credentials. **Show password** reveals only the text currently
-   entered; the stored password is never read back. Saving clears the password field
-   and resumes NTP. Credentials are stored on the Arduino, not in the desktop app.
-5. In **Calibration**, choose optional seconds, adjust mechanical zero at no output,
-   then use lower/raise at a held 12:30 reference (12:30:30 with seconds). Verify fixed
-   values or sweep, then Save. Drafts remain in RAM until Save; Cancel restores prior
+   entered; the stored password is never read back. The password field clears after
+   submission. Current clock firmware saves the network and resumes NTP after a
+   successful connection. A failed attempt retains the previous network.
+5. In **Calibration**, select **Include a connected seconds meter (Rev 2)** before
+   starting the wizard if a seconds meter is fitted. Adjust mechanical zero, then
+   use lower/raise or enter the observed needle reading and choose **Correct
+   scale**. The seconds step uses the 30-second mark. Verify fixed values or
+   sweep, then Save to enable the selected meters. Drafts remain in RAM until Save; Cancel restores prior
    settings. Ten idle minutes hold outputs at zero. Closing normally cancels a wizard;
    unexpected disconnect uses the firmware timeout.
 

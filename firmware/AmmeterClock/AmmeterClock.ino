@@ -34,7 +34,7 @@ bool inputOverflow = false;
 WiFiUDP udp;
 IPAddress ntpAddress;
 bool udpReady = false, ntpWaiting = false, ntpDue = true;
-uint32_t lastNetwork = 0, lastAttempt = 0, ntpSentAt = 0;
+uint32_t ntpSentAt = 0;
 uint32_t lastNtpAttempt = 0, ntpInterval = 60000;
 uint8_t ntpCookie[8];
 int wifiState = WL_IDLE_STATUS;
@@ -100,216 +100,194 @@ void setClock(uint32_t epoch, const char *source) {
   utcEpoch = epoch; lastTick = millis(); timeValid = true; timeSource = source;
   updateGauges();
 }
-void ok() { Serial.println(F("OK {}")); }
-void error(const __FlashStringHelper *message) { Serial.print(F("ERR ")); Serial.println(message); }
-void printStatus() {
-  Serial.print(F("OK {\"protocol\":1,\"firmware\":\"0.5.0\",\"board\":\""));
+void ok(Print &reply) { reply.println(F("OK {}")); }
+void error(Print &reply, const __FlashStringHelper *message) { reply.print(F("ERR ")); reply.println(message); }
+bool number(const char *s, long minimum, long maximum, long &out);
 #if CLOCK_WIFI
-  Serial.print(F("uno-r4-wifi"));
-#else
-  Serial.print(F("uno-r3"));
+#include "ClockNetwork.h"
 #endif
-  Serial.print(F("\",\"epoch\":")); Serial.print(utcEpoch);
-  Serial.print(F(",\"local_epoch\":")); Serial.print(clockLocalEpoch(utcEpoch));
-  Serial.print(F(",\"time_valid\":")); Serial.print(timeValid ? F("true") : F("false"));
-  Serial.print(F(",\"source\":\"")); Serial.print(timeSource);
-  Serial.print(F("\",\"manual_override\":")); Serial.print(manualOverride ? F("true") : F("false"));
-  Serial.print(F(",\"dac_ready\":")); Serial.print(dacReady ? F("true") : F("false"));
-  Serial.print(F(",\"enabled\":")); Serial.print(settings.enabled ? F("true") : F("false"));
-  Serial.print(F(",\"test_active\":")); Serial.print(testActive ? F("true") : F("false"));
-  Serial.print(F(",\"test_hour\":")); Serial.print(testActive ? testStep/5 : 0);
-  Serial.print(F(",\"test_minute\":")); Serial.print(testActive ? testStep : 0);
-  Serial.print(F(",\"cal_active\":"));Serial.print(calActive?F("true"):F("false"));
-  Serial.print(F(",\"cal_timeout\":"));Serial.print(calExpired?F("true"):F("false"));
-  Serial.print(F(",\"seconds_enabled\":"));Serial.print(settings.secondsEnabled?F("true"):F("false"));
-  Serial.print(F(",\"second_scale\":"));Serial.print(settings.secondScale);
+void printStatus(Print &reply) {
+  reply.print(F("OK {\"protocol\":1,\"firmware\":\"0.5.0\",\"board\":\""));
+#if CLOCK_WIFI
+  reply.print(F("uno-r4-wifi"));
+#else
+  reply.print(F("uno-r3"));
+#endif
+  reply.print(F("\",\"epoch\":")); reply.print(utcEpoch);
+  reply.print(F(",\"local_epoch\":")); reply.print(clockLocalEpoch(utcEpoch));
+  reply.print(F(",\"time_valid\":")); reply.print(timeValid ? F("true") : F("false"));
+  reply.print(F(",\"source\":\"")); reply.print(timeSource);
+  reply.print(F("\",\"manual_override\":")); reply.print(manualOverride ? F("true") : F("false"));
+  reply.print(F(",\"dac_ready\":")); reply.print(dacReady ? F("true") : F("false"));
+  reply.print(F(",\"enabled\":")); reply.print(settings.enabled ? F("true") : F("false"));
+  reply.print(F(",\"test_active\":")); reply.print(testActive ? F("true") : F("false"));
+  reply.print(F(",\"test_hour\":")); reply.print(testActive ? testStep/5 : 0);
+  reply.print(F(",\"test_minute\":")); reply.print(testActive ? testStep : 0);
+  reply.print(F(",\"cal_active\":"));reply.print(calActive?F("true"):F("false"));
+  reply.print(F(",\"cal_timeout\":"));reply.print(calExpired?F("true"):F("false"));
+  reply.print(F(",\"seconds_enabled\":"));reply.print(settings.secondsEnabled?F("true"):F("false"));
+  reply.print(F(",\"second_scale\":"));reply.print(settings.secondScale);
   if(calActive){
-    Serial.print(F(",\"draft_hour\":"));Serial.print(calHourScale);
-    Serial.print(F(",\"draft_minute\":"));Serial.print(calMinuteScale);
-    Serial.print(F(",\"draft_second\":"));Serial.print(calSecondScale);
-    Serial.print(F(",\"draft_seconds_enabled\":"));Serial.print(calSeconds?F("true"):F("false"));
-    Serial.print(F(",\"cal_hour\":"));Serial.print(calHour);
-    Serial.print(F(",\"cal_minute\":"));Serial.print(calMinute);
-    Serial.print(F(",\"cal_second\":"));Serial.print(calSecond);
+    reply.print(F(",\"draft_hour\":"));reply.print(calHourScale);
+    reply.print(F(",\"draft_minute\":"));reply.print(calMinuteScale);
+    reply.print(F(",\"draft_second\":"));reply.print(calSecondScale);
+    reply.print(F(",\"draft_seconds_enabled\":"));reply.print(calSeconds?F("true"):F("false"));
+    reply.print(F(",\"cal_hour\":"));reply.print(calHour);
+    reply.print(F(",\"cal_minute\":"));reply.print(calMinute);
+    reply.print(F(",\"cal_second\":"));reply.print(calSecond);
   }
-  Serial.print(F(",\"hour_scale\":")); Serial.print(settings.hourScale);
-  Serial.print(F(",\"minute_scale\":")); Serial.print(settings.minuteScale);
-  Serial.print(F(",\"offset\":")); Serial.print(settings.offsetMinutes);
-  Serial.print(F(",\"dst\":")); Serial.print(settings.dst);
-  Serial.print(F(",\"test_duration_supported\":true,\"timezone_supported\":true,\"timezone_name\":\""));Serial.print(TimeZoneStore::active>=0?TimeZoneStore::current.name:"");
-  Serial.print(F("\",\"timezone_stale\":"));Serial.print(TimeZoneStore::active>=0&&!TimeZoneStore::covers(utcEpoch)?F("true"):F("false"));
-  Serial.print(F(",\"wifi_scan_disconnect_supported\":"));Serial.print(CLOCK_WIFI?F("true"):F("false"));
-  Serial.print(F(",\"wifi_scan_supported\":")); Serial.print(CLOCK_WIFI ? F("true") : F("false"));
-  Serial.print(F(",\"wifi_supported\":")); Serial.print(CLOCK_WIFI ? F("true") : F("false"));
-  Serial.print(F(",\"wifi_configured\":")); Serial.print(settings.ssid[0] ? F("true") : F("false"));
-  Serial.print(F(",\"wifi_connected\":"));
+  reply.print(F(",\"hour_scale\":")); reply.print(settings.hourScale);
+  reply.print(F(",\"minute_scale\":")); reply.print(settings.minuteScale);
+  reply.print(F(",\"offset\":")); reply.print(settings.offsetMinutes);
+  reply.print(F(",\"dst\":")); reply.print(settings.dst);
+  reply.print(F(",\"test_duration_supported\":true,\"timezone_supported\":true,\"timezone_name\":\""));reply.print(TimeZoneStore::active>=0?TimeZoneStore::current.name:"");
+  reply.print(F("\",\"timezone_stale\":"));reply.print(TimeZoneStore::active>=0&&!TimeZoneStore::covers(utcEpoch)?F("true"):F("false"));
+  reply.print(F(",\"wifi_scan_disconnect_supported\":"));reply.print(CLOCK_WIFI?F("true"):F("false"));
+  reply.print(F(",\"wifi_scan_supported\":")); reply.print(CLOCK_WIFI ? F("true") : F("false"));
+  reply.print(F(",\"wifi_supported\":")); reply.print(CLOCK_WIFI ? F("true") : F("false"));
+  reply.print(F(",\"wifi_configured\":")); reply.print(settings.ssid[0] ? F("true") : F("false"));
+  reply.print(F(",\"wifi_connected\":"));
 #if CLOCK_WIFI
-  Serial.print(wifiState == WL_CONNECTED ? F("true") : F("false"));
+  reply.print(wifiEnabled && radioMode == RadioMode::Station ? F("true") : F("false"));
 #else
-  Serial.print(F("false"));
+  reply.print(F("false"));
 #endif
 #if CLOCK_WIFI
-  Serial.print(F(",\"wifi_firmware\":\"")); Serial.print(WiFi.firmwareVersion());
-  Serial.print(F("\",\"wifi_ip\":\"")); Serial.print(WiFi.localIP());
-  Serial.print(F("\",\"wifi_code\":")); Serial.print(wifiState);
-  Serial.print(F(",\"ntp_state\":\"")); Serial.print(ntpState);
-  Serial.print(F("\",\"ntp_packets\":")); Serial.print(ntpPackets);
-  Serial.print(F(",\"ntp_size\":")); Serial.print(ntpLastSize);
-  Serial.print(F(",\"ntp_checks\":")); Serial.print(ntpChecks);
+  reply.print(F(",\"wifi_enabled\":")); reply.print(wifiEnabled ? F("true") : F("false"));
+  reply.print(F(",\"wifi_setup\":")); reply.print(wifiEnabled && radioMode == RadioMode::Setup ? F("true") : F("false"));
+  reply.print(F(",\"wifi_joining\":")); reply.print(trial.ssid[0] || radioMode == RadioMode::Connecting ? F("true") : F("false"));
+  reply.print(F(",\"wifi_join_failed\":")); reply.print(joinFailed ? F("true") : F("false"));
+  reply.print(F(",\"wifi_setup_ssid\":\"")); reply.print(setupSsid);
+  reply.print(F("\",\"wifi_home_ip\":\"")); reply.print(wifiEnabled ? homeAddress : "");
+  reply.print(F("\",\"wifi_ip\":\"")); reply.print(wifiEnabled ? webAddress : "");
+  reply.print(F("\",\"wifi_firmware\":\"")); reply.print(wifiFirmware);
+  reply.print(F("\",\"wifi_code\":")); reply.print(wifiState);
+  reply.print(F(",\"ntp_state\":\"")); reply.print(ntpState);
+  reply.print(F("\",\"ntp_packets\":")); reply.print(ntpPackets);
+  reply.print(F(",\"ntp_size\":")); reply.print(ntpLastSize);
+  reply.print(F(",\"ntp_checks\":")); reply.print(ntpChecks);
 #endif
-  Serial.println(F("}"));
+  reply.println(F("}"));
 }
 bool number(const char *s, long minimum, long maximum, long &out) {
   if (!s || !*s) return false;
   char *end; out = strtol(s,&end,10);
   return !*end && out >= minimum && out <= maximum;
 }
-void calibrationCommand(char *context){
+void calibrationCommand(Print &reply, char *context){
   char *op=strtok_r(nullptr," ",&context);
   char *a=strtok_r(nullptr," ",&context),*b=strtok_r(nullptr," ",&context),*c=strtok_r(nullptr," ",&context),*extra=strtok_r(nullptr," ",&context);
   long x,y,z;
-  if(!op||extra){error(F("invalid_calibration_command"));return;}
+  if(!op||extra){error(reply,F("invalid_calibration_command"));return;}
   if(!strcmp(op,"BEGIN")&&!b&&number(a,0,1,x)){
-    if(!dacReady){error(F("dac_unavailable"));return;}
-    if(calActive){error(F("calibration_already_active"));return;}
+    if(!dacReady){error(reply,F("dac_unavailable"));return;}
+    if(calActive){error(reply,F("calibration_already_active"));return;}
     calHourScale=settings.hourScale;calMinuteScale=settings.minuteScale;calSecondScale=settings.secondScale;
     calSeconds=x;calHour=calMinute=calSecond=0;calExpired=false;testActive=false;calActive=true;calTouched=millis();
 #if CLOCK_WIFI
     ntpWaiting=false;ntpDue=true;
 #endif
-    updateGauges();ok();return;
+    updateGauges();ok(reply);return;
   }
-  if(!strcmp(op,"CANCEL")&&!a){cancelCalibration();ok();return;}
-  if(!calActive){error(F("calibration_not_active"));return;}
+  if(!strcmp(op,"CANCEL")&&!a){cancelCalibration();ok(reply);return;}
+  if(!calActive){error(reply,F("calibration_not_active"));return;}
   if(!strcmp(op,"TARGET")&&number(a,0,12,x)&&number(b,0,60,y)&&number(c,0,60,z)){
     calHour=x;calMinute=y;calSecond=z;testActive=false;
   }else if(!strcmp(op,"SCALE")&&number(a,1,4095,x)&&number(b,1,4095,y)&&number(c,1,4095,z)){
     calHourScale=x;calMinuteScale=y;calSecondScale=z;
   }else if(!strcmp(op,"SWEEP")&&!b&&(!a||number(a,5,600,x))){testDurationMs=(a?x:61)*1000UL;testActive=true;testStep=0;testStarted=millis();
   }else if(!strcmp(op,"SAVE")&&!a){
-    if(!dacReady){error(F("dac_unavailable"));return;}
+    if(!dacReady){error(reply,F("dac_unavailable"));return;}
     settings.hourScale=calHourScale;settings.minuteScale=calMinuteScale;settings.secondScale=calSecondScale;
     settings.secondsEnabled=calSeconds;settings.enabled=true;calActive=false;calExpired=false;testActive=false;saveSettings();
-  }else{error(F("invalid_calibration_command"));return;}
-  calTouched=millis();updateGauges();ok();
+  }else{error(reply,F("invalid_calibration_command"));return;}
+  calTouched=millis();updateGauges();ok(reply);
 }
-void timezoneCommand(char* context){
+const __FlashStringHelper *timezoneCommand(char *context){
  char*op=strtok_r(nullptr," ",&context);char*a=strtok_r(nullptr," ",&context);char*b=strtok_r(nullptr," ",&context);char*c=strtok_r(nullptr," ",&context);char*d=strtok_r(nullptr," ",&context);char*extra=strtok_r(nullptr," ",&context);
- if(!op||extra){error(F("invalid_timezone_command"));return;}
- if(!strcmp(op,"CANCEL")&&!a){TimeZoneStore::pending=-1;ok();return;}
+ if(!op||extra)return F("invalid_timezone_command");
+ if(!strcmp(op,"CANCEL")&&!a){TimeZoneStore::pending=-1;return nullptr;}
  if(!strcmp(op,"BEGIN")&&a&&b&&c&&d){
   char name[64]={};char*e1;char*e2;char*e3;unsigned long from=strtoul(b,&e1,10),until=strtoul(c,&e2,10);long off=strtol(d,&e3,10);
-  if(from<MAX_EPOCH&&until<=MAX_EPOCH&&!*e1&&!*e2&&!*e3&&b[0]!='-'&&c[0]!='-'&&off>=-720&&off<=840&&decodeHex(a,name,sizeof(name))&&TimeZoneStore::begin(name,from,until,off)){ok();return;}
+  if(from<MAX_EPOCH&&until<=MAX_EPOCH&&!*e1&&!*e2&&!*e3&&b[0]!='-'&&c[0]!='-'&&off>=-720&&off<=840&&decodeHex(a,name,sizeof(name))&&TimeZoneStore::begin(name,from,until,off)){return nullptr;}
  }else if(!strcmp(op,"ADD")&&a&&b&&!c){
   char*e1;char*e2;unsigned long epoch=strtoul(a,&e1,10);long off=strtol(b,&e2,10);
-  if(epoch<MAX_EPOCH&&!*e1&&!*e2&&a[0]!='-'&&off>=-720&&off<=840&&TimeZoneStore::add(epoch,off)){ok();return;}
+  if(epoch<MAX_EPOCH&&!*e1&&!*e2&&a[0]!='-'&&off>=-720&&off<=840&&TimeZoneStore::add(epoch,off)){return nullptr;}
  }else if(!strcmp(op,"SAVE")&&!a&&TimeZoneStore::commit()){
-  settings.offsetMinutes=TimeZoneStore::offset(utcEpoch);settings.dst=0;saveSettings();updateGauges();ok();return;
+  settings.offsetMinutes=TimeZoneStore::offset(utcEpoch);settings.dst=0;saveSettings();updateGauges();return nullptr;
  }
- error(F("invalid_timezone_command"));
+ return F("invalid_timezone_command");
 }
-void command(char *line) {
+void command(Print &reply, char *line, bool web) {
   char *context;
   char *cmd = strtok_r(line," ",&context);
-  if(cmd&&!strcmp(cmd,"TZ")){timezoneCommand(context);return;}
-  if(cmd&&!strcmp(cmd,"CAL")){calibrationCommand(context);return;}
+  if(cmd&&!strcmp(cmd,"TZ")){
+    if(web){error(reply,F("use_timezone_upload"));return;}
+    const auto *failure = timezoneCommand(context);
+    if(failure) error(reply,failure); else ok(reply);
+    return;
+  }
+  if(cmd&&!strcmp(cmd,"CAL")){calibrationCommand(reply,context);return;}
   char *a = strtok_r(nullptr," ",&context);
   char *b = strtok_r(nullptr," ",&context);
   char *extra = strtok_r(nullptr," ",&context);
   if (!cmd) return;
   long x,y;
-  if (!strcmp(cmd,"STATUS") && !a) { printStatus(); return; }
+  if (!strcmp(cmd,"STATUS") && !a) { printStatus(reply); return; }
   if (!strcmp(cmd,"TIME") && a && !b) {
     char *end; unsigned long epoch = strtoul(a,&end,10);
-    if (*end || a[0] == '-' || epoch < MIN_EPOCH || epoch >= MAX_EPOCH) { error(F("time_range")); return; }
-    manualOverride = true; setClock(epoch,"usb"); ok(); return;
+    if (*end || a[0] == '-' || epoch < MIN_EPOCH || epoch >= MAX_EPOCH) { error(reply,F("time_range")); return; }
+    manualOverride = true; setClock(epoch,web?"web":"usb"); ok(reply); return;
   }
   if (!strcmp(cmd,"ZONE") && !extra && number(a,-720,840,x) && number(b,0,2,y)) {
-    TimeZoneStore::clear();settings.offsetMinutes = x; settings.dst = y; saveSettings(); updateGauges(); ok(); return;
+    TimeZoneStore::clear();settings.offsetMinutes = x; settings.dst = y; saveSettings(); updateGauges(); ok(reply); return;
   }
   if (!strcmp(cmd,"SCALE") && !extra && number(a,1,4095,x) && number(b,1,4095,y)) {
-    if(calActive){error(F("finish_calibration_first"));return;}
-    testActive = false; settings.hourScale = x; settings.minuteScale = y; saveSettings(); updateGauges(); ok(); return;
+    if(calActive){error(reply,F("finish_calibration_first"));return;}
+    testActive = false; settings.hourScale = x; settings.minuteScale = y; saveSettings(); updateGauges(); ok(reply); return;
   }
   if (!strcmp(cmd,"OUTPUT") && !b && number(a,0,1,x)) {
-    if (x && !dacReady) { error(F("dac_unavailable")); return; }
-    if (x && !timeValid) { error(F("set_time_first")); return; }
+    if (x && !dacReady) { error(reply,F("dac_unavailable")); return; }
+    if (x && !timeValid) { error(reply,F("set_time_first")); return; }
     if (!x){calActive=false;testActive=false;}
     calExpired=false;
-    settings.enabled = x; saveSettings(); updateGauges(); ok(); return;
+    settings.enabled = x; saveSettings(); updateGauges(); ok(reply); return;
   }
   if(!strcmp(cmd,"SECONDS")&&!b&&number(a,0,1,x)){
-    if(calActive){error(F("finish_calibration_first"));return;}
-    settings.secondsEnabled=x;saveSettings();updateGauges();ok();return;
+    if(calActive){error(reply,F("finish_calibration_first"));return;}
+    settings.secondsEnabled=x;saveSettings();updateGauges();ok(reply);return;
   }
   if (!strcmp(cmd,"TEST") && a && !extra) {
-    if (!strcmp(a,"STOP")&&!b) { testActive = false; updateGauges(); ok(); return; }
+    if (!strcmp(a,"STOP")&&!b) { testActive = false; updateGauges(); ok(reply); return; }
     if (!strcmp(a,"START")) {
-      if(b&&!number(b,5,600,x)){error(F("test_duration_range"));return;}
+      if(b&&!number(b,5,600,x)){error(reply,F("test_duration_range"));return;}
       testDurationMs=(b?x:61)*1000UL;
-      if(calActive){error(F("use_calibration_sweep"));return;}
-      if (!dacReady) { error(F("dac_unavailable")); return; }
-      if (!settings.enabled) { error(F("enable_meters_first")); return; }
+      if(calActive){error(reply,F("use_calibration_sweep"));return;}
+      if (!dacReady) { error(reply,F("dac_unavailable")); return; }
+      if (!settings.enabled) { error(reply,F("enable_meters_first")); return; }
 #if CLOCK_WIFI
       ntpWaiting = false; ntpDue = true; // do not accept an old reply after the sweep
 #endif
-      testActive = true; testStep = 0; testStarted = millis(); updateGauges(); ok(); return;
+      testActive = true; testStep = 0; testStarted = millis(); updateGauges(); ok(reply); return;
     }
   }
-  if (!strcmp(cmd,"WIFI_SCAN") && !a) {
 #if CLOCK_WIFI
-    if(calActive||testActive){error(F("finish_meter_test_first"));return;}
-    udp.stop();udpReady=false;ntpWaiting=false;ntpDue=true;
-    WiFi.disconnect();wifiState=WL_IDLE_STATUS;lastAttempt=millis()-60000UL;
-    int count=WiFi.scanNetworks();
-    if(count<0){error(F("wifi_scan_failed"));return;}
-    Serial.print(F("OK {\"networks\":["));
-    for(int i=0;i<count&&i<32;++i){
-      if(i)Serial.print(F(","));
-      Serial.print(F("{\"ssid_hex\":\""));
-      const char* ssid=WiFi.SSID(i);
-      for(uint8_t j=0;ssid&&ssid[j]&&j<32;++j){
-        const char* hex="0123456789abcdef";uint8_t c=uint8_t(ssid[j]);
-        Serial.print(hex[c>>4]);Serial.print(hex[c&15]);
-      }
-      Serial.print(F("\",\"rssi\":"));Serial.print(WiFi.RSSI(i));
-      Serial.print(F(",\"open\":"));Serial.print(WiFi.encryptionType(i)==ENC_TYPE_NONE?F("true"):F("false"));
-      Serial.print(F("}"));
-    }
-    Serial.println(F("]}"));
+  if (wifiCommand(reply, cmd, a, b, extra, web)) return;
 #else
-    error(F("wifi_not_supported"));
-#endif
-    return;
-  }
-  if (!strcmp(cmd,"WIFI") && a && b && !extra) {
-#if CLOCK_WIFI
-    char ssid[33] = {}, password[65] = {};
-    if (!decodeHex(a,ssid,sizeof(ssid)) || !ssid[0] || !decodeHex(b,password,sizeof(password))
-        || (strlen(password) && strlen(password) < 8)) { error(F("wifi_credentials")); return; }
-    memcpy(settings.ssid,ssid,sizeof(ssid)); memcpy(settings.password,password,sizeof(password));
-    saveSettings(); udp.stop(); udpReady = false; ntpWaiting = false;
-    WiFi.disconnect(); wifiState = WL_IDLE_STATUS; lastAttempt = millis()-60000UL; ntpDue = true;
-    ok(); return;
-#else
-    error(F("wifi_not_supported")); return;
-#endif
-  }
   if (!strcmp(cmd,"WIFI_CLEAR") && !a) {
-    memset(settings.ssid,0,sizeof(settings.ssid)); memset(settings.password,0,sizeof(settings.password)); saveSettings();
-#if CLOCK_WIFI
-    udp.stop(); WiFi.disconnect(); udpReady = false; ntpWaiting = false; wifiState = WL_IDLE_STATUS;
-#endif
-    ok(); return;
+    memset(settings.ssid,0,sizeof(settings.ssid)); memset(settings.password,0,sizeof(settings.password));
+    saveSettings(); ok(reply); return;
   }
-  if (!strcmp(cmd,"SYNC") && !a) {
-#if CLOCK_WIFI
-    manualOverride = false; ntpWaiting = false; ntpDue = true; ok(); return;
-#else
-    error(F("wifi_not_supported")); return;
-#endif
+  if ((!strcmp(cmd,"WIFI_SCAN") || !strcmp(cmd,"SYNC") || !strcmp(cmd,"WIFI_PAIR") ||
+       !strcmp(cmd,"WIFI_SETUP") || !strcmp(cmd,"WIFI_HOME")) && !a) {
+    error(reply,F("wifi_not_supported")); return;
   }
-  error(F("invalid_command"));
+  if ((!strcmp(cmd,"WIFI") && a && b && !extra) ||
+      (!strcmp(cmd,"WIFI_ENABLE") && !b && number(a,0,1,x))) {
+    error(reply,F("wifi_not_supported")); return;
+  }
+#endif
+  error(reply,F("invalid_command"));
 }
 void readCommands() {
   // Bounded work per loop keeps buttons responsive under serial noise.
@@ -317,29 +295,15 @@ void readCommands() {
     char c = Serial.read();
     if (c == '\r') continue;
     if (c == '\n') {
-      if (inputOverflow) error(F("line_too_long"));
-      else { inputLine[inputLength] = 0; command(inputLine); }
+      if (inputOverflow) error(Serial,F("line_too_long"));
+      else { inputLine[inputLength] = 0; command(Serial,inputLine,false); }
       memset(inputLine,0,sizeof(inputLine)); inputLength = 0; inputOverflow = false;
     } else if (c < 32 || inputLength >= sizeof(inputLine)-1) inputOverflow = true;
     else inputLine[inputLength++] = c;
   }
 }
 #if CLOCK_WIFI
-void networkTick(uint32_t now) {
-  if (!settings.ssid[0] || uint32_t(now-lastNetwork) < 250) return;
-  lastNetwork = now;
-  wifiState = WiFi.status();
-  if (wifiState != WL_CONNECTED) {
-    if (udpReady) { udp.stop(); udpReady = false; ntpWaiting = false; }
-    if (uint32_t(now-lastAttempt) >= 60000) {
-      lastAttempt = now;
-      // Library calls are synchronous; cap association wait to one second.
-      WiFi.setTimeout(1000);
-      wifiState = settings.password[0] ? WiFi.begin(settings.ssid,settings.password) : WiFi.begin(settings.ssid);
-      ntpDue = true; ntpState = "connecting";
-    }
-    return;
-  }
+void ntpTick(uint32_t now) {
   if (!udpReady) { udpReady = udp.begin(2390); if (!udpReady) { ntpState = "udp_failed"; return; } ntpDue = true; }
   if (manualOverride) { ntpState = "paused"; return; }
   int length = udp.parsePacket();
@@ -376,6 +340,7 @@ void networkTick(uint32_t now) {
     }
   }
 }
+#include "ClockWeb.h"
 #endif
 void setup() {
   Serial.begin(115200); pinMode(2,INPUT_PULLUP); pinMode(3,INPUT_PULLUP); Wire.begin();
@@ -383,7 +348,7 @@ void setup() {
   TimeZoneStore::load();
   zeroOutputs(); lastTick = millis(); updateGauges();
 #if CLOCK_WIFI
-  randomSeed(micros()); lastAttempt = millis()-60000UL;
+  loadNetworkSettings();
 #endif
 }
 void loop() {
@@ -403,6 +368,8 @@ void loop() {
       chordFired=true;cancelCalibration();
 #if CLOCK_WIFI
       manualOverride=false;ntpWaiting=false;ntpDue=true;
+      if (wifiEnabled && radioMode == RadioMode::Setup && settings.ssid[0] && !trial.ssid[0])
+        queueRadio(RadioAction::Saved);
 #endif
     }
   }else if(chordTracking){
@@ -426,6 +393,13 @@ void loop() {
     }
   }
 #if CLOCK_WIFI
-  if (!testActive&&!calActive&&!chordTracking) networkTick(millis());
+  networkTick(millis());
+  webTick(millis());
+  now = millis();
+  if (wifiEnabled && radioMode == RadioMode::Station && !testActive && !calActive && !chordTracking &&
+      uint32_t(now-lastNtpTick) >= 250) {
+    lastNtpTick = now;
+    ntpTick(now);
+  }
 #endif
 }

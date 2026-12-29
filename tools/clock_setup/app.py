@@ -107,6 +107,14 @@ def make_command(data):
         return "WIFI_SCAN"
     if action == "wifi_clear":
         return "WIFI_CLEAR"
+    if action == "wifi_enabled":
+        if type(data.get("enabled")) is not bool:
+            raise ValueError("enabled must be a boolean")
+        return f"WIFI_ENABLE {int(data['enabled'])}"
+    if action == "wifi_setup":
+        return "WIFI_SETUP"
+    if action == "wifi_home":
+        return "WIFI_HOME"
     if action == "sync":
         return "SYNC"
     raise ValueError("Unknown action")
@@ -221,6 +229,12 @@ class Device:
             row = dict(ssid=name, rssi=network["rssi"], open=network["open"])
             if name not in strongest or row['rssi'] > strongest[name]['rssi']: strongest[name] = row
         return sorted(strongest.values(), key=lambda r:r['rssi'], reverse=True)
+
+    def wifi_pairing(self):
+        with self.lock:
+            if self.busy:
+                raise RuntimeError("Flashing is in progress")
+            return self.request("WIFI_PAIR")
 
     def job_state(self):
         with self.job_lock:

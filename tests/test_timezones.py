@@ -12,6 +12,10 @@ def planned(plan,at):
   result=offset
  return result
 class TimeZoneTests(unittest.TestCase):
+ def test_clock_page_catalog_matches_usb_tool(self):
+  catalog=Path(__file__).resolve().parents[1]/'firmware/AmmeterClock/ClockTimezoneNames.h'
+  names=catalog.read_text().split('R"CLOCK_ZONES(',1)[1].split(')CLOCK_ZONES"',1)[0].split()
+  self.assertEqual(names,zone_names())
  def test_global_list_and_fractional_offsets(self):
   self.assertGreater(len(zone_names()),500)
   self.assertEqual(planned(schedule('Asia/Kathmandu',epoch(2026,11,10)),epoch(2026,11,10)),345)

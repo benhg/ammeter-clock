@@ -62,6 +62,16 @@ class SetupTests(unittest.TestCase):
         device=app.Device(); device.serial=FakeSerial()
         self.assertEqual(device.request('STATUS'),{'protocol':1})
         self.assertEqual(device.serial.sent,[b'STATUS\n'])
+    def test_wifi_radio_commands_and_explicit_pairing(self):
+        self.assertEqual(app.make_command(dict(action='wifi_enabled',enabled=False)),'WIFI_ENABLE 0')
+        self.assertEqual(app.make_command(dict(action='wifi_enabled',enabled=True)),'WIFI_ENABLE 1')
+        with self.assertRaises(ValueError):
+            app.make_command(dict(action='wifi_enabled',enabled=1))
+        device=app.Device()
+        pairing={'setup_ssid':'AmmeterClock-a1b2','setup_key':'1'*24}
+        with patch.object(device,'request',return_value=pairing) as request:
+            self.assertEqual(device.wifi_pairing(),pairing)
+        request.assert_called_once_with('WIFI_PAIR')
     def test_first_flash_installs_board_support(self):
         device=app.Device(); device.busy=True; calls=[]
         def run(command, **_):
