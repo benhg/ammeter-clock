@@ -1,0 +1,8 @@
+Ammeter Clock setup
+
+Setup Wi-Fi name (SSID): AmmeterClock-14a8
+Wi-Fi password / browser access key: dd947cf92be5cc7dd9a068ae
+Setup URL: http://192.168.4.1/
+
+Power on the clock. Join its setup Wi-Fi using the password above, then open the setup URL.
+On your home network, use the same key to unlock the clock’s settings page.
