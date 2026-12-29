@@ -25,6 +25,7 @@ int main(){
  for(int i=0;i<4;++i)udp.incoming[40+i]=(n>>(24-8*i))&255;
  fakeNow+=250;loop();assert(utcEpoch==expected&&!manualOverride&&!ntpWaiting);
  assert(std::string(timeSource)=="ntp");
+ uint32_t saved=0;assert(SavedTime::load(saved)&&saved==expected);writes=EEPROM.writes;
  // A failed send retries after five seconds without losing the valid clock.
  udp.sendOK=false;ntpDue=true;fakeNow+=250;networkTick(fakeNow);
  assert(!ntpWaiting&&std::string(ntpState)=="end_packet_failed"&&timeValid);
