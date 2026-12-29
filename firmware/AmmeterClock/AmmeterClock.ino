@@ -27,6 +27,50 @@ bool chordTracking=false,chordFired=false,pendingHour=false,pendingMinute=false;
 uint32_t chordStarted=0,hourPendingAt=0,minutePendingAt=0;
 uint32_t utcEpoch = MIN_EPOCH, lastTick = 0;
 const char *timeSource = "unset";
+// Rotate four CRC-protected records in the unused EEPROM gap. Existing
+// settings and timezone storage remain byte-for-byte compatible.
+namespace SavedTime {
+constexpr int BASE=128, SLOTS=4;
+constexpr uint16_t MAGIC=0x544d;
+struct __attribute__((packed)) Record {
+  uint16_t magic;
+  uint32_t sequence, epoch;
+  uint16_t checksum;
+};
+static_assert(sizeof(Settings)<=BASE, "Time record overlaps settings");
+static_assert(BASE+SLOTS*sizeof(Record)<=TimeZoneStore::BASE, "Time record overlaps timezone");
+int active=-1;
+Record current={};
+inline int address(int slot){return BASE+slot*sizeof(Record);}
+bool load(uint32_t &epoch){
+  active=-1;current={};
+  for(int slot=0;slot<SLOTS;++slot){
+    Record r;EEPROM.get(address(slot),r);
+    if(r.magic==MAGIC&&r.epoch>=MIN_EPOCH&&r.epoch<MAX_EPOCH
+        &&r.checksum==ClockCore::checksum(r)
+        &&(active<0||int32_t(r.sequence-current.sequence)>0)){
+      current=r;active=slot;
+    }
+  }
+  if(active<0)return false;
+  epoch=current.epoch;return true;
+}
+void save(uint32_t epoch){
+  if(epoch<MIN_EPOCH||epoch>=MAX_EPOCH||(active>=0&&current.epoch==epoch))return;
+  Record r={MAGIC,active<0?uint32_t(1):uint32_t(current.sequence+1),epoch,0};
+  r.checksum=ClockCore::checksum(r);
+  int slot=(active+1)%SLOTS,a=address(slot);
+  const uint8_t *p=reinterpret_cast<const uint8_t*>(&r);
+  // Invalidate the target slot, then publish magic last. The previous
+  // slot remains readable if power fails midway through this update.
+  EEPROM.update(a,0);EEPROM.update(a+1,0);
+  for(size_t i=2;i<sizeof(Record);++i)EEPROM.update(a+i,p[i]);
+  EEPROM.update(a,p[0]);EEPROM.update(a+1,p[1]);
+  active=slot;current=r;
+}
+}
+bool buttonSavePending=false;
+uint32_t buttonSavedEpoch=0;
 char inputLine[224];
 uint16_t inputLength = 0;
 bool inputOverflow = false;
@@ -98,6 +142,7 @@ void saveSettings() {
 }
 void setClock(uint32_t epoch, const char *source) {
   utcEpoch = epoch; lastTick = millis(); timeValid = true; timeSource = source;
+  buttonSavePending=false;SavedTime::save(epoch);
   updateGauges();
 }
 void ok() { Serial.println(F("OK {}")); }
@@ -381,6 +426,9 @@ void setup() {
   Serial.begin(115200); pinMode(2,INPUT_PULLUP); pinMode(3,INPUT_PULLUP); Wire.begin();
   EEPROM.get(0,settings);if(!valid(settings)){SettingsV1 old;EEPROM.get(0,old);if(!migrate(old,settings))settings=defaults();}
   TimeZoneStore::load();
+  timeValid=SavedTime::load(utcEpoch);manualOverride=false;buttonSavePending=false;
+  timeSource=timeValid?"restored":"unset";
+  if(!timeValid)utcEpoch=MIN_EPOCH;
   zeroOutputs(); lastTick = millis(); updateGauges();
 #if CLOCK_WIFI
   randomSeed(micros()); lastAttempt = millis()-60000UL;
@@ -423,7 +471,12 @@ void loop() {
       ntpWaiting=false;
 #endif
       lastTick=now;timeSource="buttons";updateGauges();
+      buttonSavePending=true;buttonSavedEpoch=utcEpoch;
     }
+  }
+  // Save on release rather than writing for every auto-repeat step.
+  if(buttonSavePending&&!pendingHour&&!pendingMinute&&digitalRead(2)==HIGH&&digitalRead(3)==HIGH){
+    SavedTime::save(buttonSavedEpoch);buttonSavePending=false;
   }
 #if CLOCK_WIFI
   if (!testActive&&!calActive&&!chordTracking) networkTick(millis());
