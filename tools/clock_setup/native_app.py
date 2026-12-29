@@ -1,10 +1,12 @@
 """Native Qt Widgets desktop setup. USB calls run off the UI thread; no browser/server."""
 from __future__ import annotations
 import argparse,json,sys,time
+from datetime import datetime,timezone,timedelta
+from calendar import monthrange
 from pathlib import Path
 from PySide6 import QtCore,QtWidgets
 from app import Device,ROOT,find_cli,run_cli
-from timezones import zone_names
+from timezones import zone_names,load_zone
 from wifi_update import find_uploader
 
 VERSION='0.6.0'
@@ -22,9 +24,50 @@ def label(text):
 def spin(low,high,value):
     w=QtWidgets.QSpinBox();w.setRange(low,high);w.setValue(value);return w
 
+def manual_time_epoch(state,value,now):
+    """Set a wall-clock time on the clock's current local date, without changing its zone.
+    For an unset clock, use today's date in the saved zone, not the computer's time.
+    Reject skipped local times and prefer the current offset when an hour repeats.
+    """
+    name=state.get('timezone_name')
+    zone=load_zone(name) if name and not state.get('timezone_stale') else None
+    offset=state.get('offset',0)*60
+    dst=state.get('dst',0)
+    def offset_at(epoch):
+        utc=datetime.fromtimestamp(epoch,timezone.utc)
+        if zone:return int(utc.astimezone(zone).utcoffset().total_seconds())
+        def sunday(month,n):
+            if n:
+                first=datetime(utc.year,month,1,tzinfo=timezone.utc)
+                return first+timedelta(days=(6-first.weekday())%7+7*(n-1))
+            last=datetime(utc.year,month,monthrange(utc.year,month)[1],tzinfo=timezone.utc)
+            return last-timedelta(days=(last.weekday()-6)%7)
+        if dst==1:
+            start=sunday(3,2).timestamp()+7200-offset
+            end=sunday(11,1).timestamp()+7200-offset-3600
+        elif dst==2:
+            start=sunday(3,0).timestamp()+3600
+            end=sunday(10,0).timestamp()+3600
+        else:return offset
+        return offset+(3600 if start<=epoch<end else 0)
+    if state.get('time_valid'):
+        local=state['local_epoch']
+        reference=state['epoch']
+    else:
+        reference=now
+        local=reference+offset_at(reference)
+    target=local-local%86400+value.hour()*3600+value.minute()*60+value.second()
+    if zone:
+        wall=datetime.fromtimestamp(target,timezone.utc).replace(tzinfo=None)
+        candidates={int(wall.replace(tzinfo=zone,fold=fold).timestamp()) for fold in (0,1)}
+    else:candidates={target-offset,target-offset-(3600 if dst else 0)}
+    valid=[epoch for epoch in candidates if 1704067200<=epoch<4102444800 and epoch+offset_at(epoch)==target]
+    if not valid:raise ValueError('This local time does not exist on the current date or is outside the supported range.')
+    return min(valid,key=lambda epoch:(offset_at(epoch)!=offset_at(reference),epoch))
+
 class Window(QtWidgets.QMainWindow):
     def __init__(self,device=None,auto_refresh=True):
-        super().__init__();self.device=device or Device();self.state=None;self.working=False;self.worker=None;self.step=0;self.closing=False;self.polling=False;self.clock_epoch=None;self.clock_received=0;self.after_flash=None;self.flash_port=None
+        super().__init__();self.device=device or Device();self.state=None;self.working=False;self.worker=None;self.step=0;self.closing=False;self.polling=False;self.clock_epoch=None;self.clock_received=0;self.time_dirty=False;self.after_flash=None;self.flash_port=None
         self.setWindowTitle('KN6UBF Clock Setup');self.resize(900,810)
         root=QtWidgets.QWidget();self.setCentralWidget(root);layout=QtWidgets.QVBoxLayout(root)
         title=label('KN6UBF · Clock Setup');font=title.font();font.setPointSize(22);title.setFont(font);layout.addWidget(title)
@@ -37,7 +80,14 @@ class Window(QtWidgets.QMainWindow):
         self.connection=label('Not connected');row.addWidget(self.connection,1,2,1,2)
         self.tabs=QtWidgets.QTabWidget();layout.addWidget(self.tabs)
         self.time_page,self.time_layout=self.page('Clock')
-        self.clock=label('— : — : —');f=self.clock.font();f.setPointSize(32);self.clock.setFont(f);self.time_layout.addWidget(self.clock)
+        clock_row=QtWidgets.QHBoxLayout()
+        self.clock=QtWidgets.QTimeEdit();self.clock.setDisplayFormat('HH:mm:ss');self.clock.setWrapping(True);self.clock.setAccessibleName('Clock time')
+        f=self.clock.font();f.setPointSize(32);self.clock.setFont(f);clock_row.addWidget(self.clock)
+        self.clock_placeholder=label('— : — : —');self.clock_placeholder.setFont(f);clock_row.addWidget(self.clock_placeholder)
+        self.manual_save=self.button('Save',self.save_manual_time);self.manual_cancel=self.button('Cancel',self.cancel_manual_time)
+        clock_row.addWidget(self.manual_save);clock_row.addWidget(self.manual_cancel);clock_row.addStretch();self.time_layout.addLayout(clock_row)
+        self.clock.timeChanged.connect(self.edit_manual_time)
+        self.clock.lineEdit().textEdited.connect(self.edit_manual_time)
         self.clock_status=label('Connect to read the clock.');self.time_layout.addWidget(self.clock_status)
         zone=QtWidgets.QFormLayout();zone.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow);self.zone=QtWidgets.QComboBox()
         self.zone.setEditable(True);self.zone.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
@@ -143,7 +193,7 @@ class Window(QtWidgets.QMainWindow):
             with self.device.lock:
                 if self.state and self.state.get('cal_active'):self.device.command(dict(action='calibration',operation='cancel'))
                 self.device.close()
-        def done(_):self.state=None;self.clock_epoch=None;self.clock.setText('— : — : —');self.connection.setText('Disconnected');self.password.clear()
+        def done(_):self.state=None;self.clock_epoch=None;self.time_dirty=False;self.connection.setText('Disconnected');self.password.clear();self.tick_clock()
         self.run(work,done,'Disconnected.')
     def command(self,data,after=None,message=None):
         def done(s):
@@ -177,12 +227,30 @@ class Window(QtWidgets.QMainWindow):
         custom=self.zone_data()
         def work():self.apply_zone(name,custom);return self.device.command(dict(action='time',epoch=int(time.time())))
         self.run(work,self.render,'Clock set from this computer. NTP paused until Resume NTP or the button gesture.')
+    def edit_manual_time(self,*_):
+        self.time_dirty=True
+        self.manual_save.setVisible(True);self.manual_cancel.setVisible(True)
+        self.manual_save.setEnabled(not self.working and not self.device.busy)
+        for w in [self.time_btn,self.zone_btn,self.sync_btn]:w.setEnabled(False)
+    def cancel_manual_time(self):
+        self.time_dirty=False
+        self.clock.clearFocus()
+        self.tick_clock();self.controls()
+    def save_manual_time(self):
+        if not self.state or not self.time_dirty or self.working or self.device.busy:return
+        value=self.clock.time()
+        try:epoch=manual_time_epoch(self.state,value,int(time.time()))
+        except ValueError as e:self.notice.setText(str(e));return
+        def done(s):
+            self.time_dirty=False;self.clock.clearFocus();self.render(s)
+        self.run(lambda:self.device.command(dict(action='time',epoch=epoch)),done,'Clock time saved. NTP paused until Resume NTP or the button gesture.')
     def tick_clock(self):
-        if self.state and self.state.get('time_valid') and self.clock_epoch is not None:
-            epoch=int(self.clock_epoch+max(0,time.monotonic()-self.clock_received))
-            self.clock.setText(time.strftime('%H:%M:%S',time.gmtime(epoch)))
-        else:self.clock.setText('— : — : —')
+        if self.time_dirty or self.clock.hasFocus() or self.clock.lineEdit().hasFocus():return
+        epoch=int(self.clock_epoch+max(0,time.monotonic()-self.clock_received)) if self.state and self.state.get('time_valid') and self.clock_epoch is not None else 0
+        with QtCore.QSignalBlocker(self.clock):
+            self.clock.setTime(QtCore.QTime.fromMSecsSinceStartOfDay(epoch%86400*1000))
     def render(self,s,load=False):
+        if load:self.time_dirty=False
         self.state=s;self.connection.setText('Connected · '+s['board']+' · firmware '+s.get('firmware','unknown'))
         now=time.monotonic()
         if not s.get('time_valid'):self.clock_epoch=None
@@ -212,6 +280,10 @@ class Window(QtWidgets.QMainWindow):
         if pending:self.wifi_update_hint.setText('Unplug ALL power for five seconds, then reconnect. Restore clock firmware only after this power cycle. If the Wi-Fi update failed, retry it after reconnecting. Recovery is saved if you close the app.')
         else:self.wifi_update_hint.setText('R4 WiFi only: update the separate Wi-Fi module to qualified version 0.6.1. Internet access is required. The app then guides a full power cycle and restores clock firmware.')
         self.wifi_version.setText('R4 Wi-Fi module: '+str((self.state or {}).get('wifi_firmware','connect after installing current clock firmware to read version')))
+        if not self.state:self.time_dirty=False
+        self.clock.setVisible(bool(self.state));self.clock_placeholder.setVisible(not self.state)
+        self.manual_save.setVisible(self.time_dirty);self.manual_cancel.setVisible(self.time_dirty)
+        self.manual_save.setEnabled(ready and not active);self.manual_cancel.setEnabled(ready and not active)
         self.time_page.setEnabled(ready and not active)
         synced=bool(self.state and self.state.get('wifi_connected') and not self.state.get('manual_override') and self.state.get('source')=='ntp')
         self.sync_btn.setEnabled(ready and not active and bool(self.state.get('wifi_supported')) and not synced if self.state else False)
@@ -221,6 +293,10 @@ class Window(QtWidgets.QMainWindow):
         upgrade=not custom and bool(self.state) and not self.state.get('timezone_supported')
         self.zone_btn.setText('Update firmware & save timezone' if upgrade else 'Save timezone')
         self.time_btn.setText('Update firmware & set time' if upgrade else 'Set from computer')
+        if self.time_dirty:
+            for w in [self.time_btn,self.zone_btn,self.sync_btn]:w.setEnabled(False)
+        else:
+            self.time_btn.setEnabled(True);self.zone_btn.setEnabled(True)
         wifi_ready=ready and not active and bool(self.state and self.state.get('wifi_supported'))
         for w in [self.ssid,self.wifi_save,self.wifi_forget,self.open_network]:w.setEnabled(wifi_ready)
         self.scan_btn.setEnabled(wifi_ready)
@@ -238,7 +314,7 @@ class Window(QtWidgets.QMainWindow):
         self.disable.setEnabled(ready)
     def poll(self):
         if self.state and not self.working and not self.device.busy:
-            if isinstance(QtWidgets.QApplication.focusWidget(),(QtWidgets.QLineEdit,QtWidgets.QSpinBox,QtWidgets.QComboBox)):return
+            if self.time_dirty or isinstance(QtWidgets.QApplication.focusWidget(),(QtWidgets.QLineEdit,QtWidgets.QSpinBox,QtWidgets.QComboBox,QtWidgets.QTimeEdit)):return
             self.polling=True;self.command(dict(action='status'))
     def scan_needs_upgrade(self):
         return bool(self.state and (not self.state.get('wifi_scan_supported') or (self.state.get('wifi_connected') and not self.state.get('wifi_scan_disconnect_supported'))))
