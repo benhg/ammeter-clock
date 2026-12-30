@@ -4,6 +4,23 @@ Qt Widgets application for Windows, macOS and Linux. There is no embedded browse
 localhost server, HTTP API or browser tab. USB and Arduino CLI operations run in a
 background worker, with native controls for configuration and calibration.
 
+## Downloads
+
+On macOS, download the architecture-specific ZIP from [Releases](https://github.com/benhg/ammeter-clock/releases),
+extract **KN6UBF Clock Setup.app**, and drag it into Applications. Double-click
+the app; Python and both Arduino tools are included. Never use the repository
+source ZIP as a customer installer. If a signed/notarized Mac ZIP is absent,
+a development-only app bundle is available from the corresponding Desktop apps
+workflow artifacts; it is explicitly not a customer release. Signing and Apple
+notarization are required before publishing the customer Mac ZIP.
+
+For local development, `Launch.command` starts the Qt app from the source
+checkout. A self-contained Apple Silicon test bundle can also be built offline
+with `python tools/clock_setup/build_app.py --reuse-tools` when the previously
+verified vendor binaries and licenses are already in `.tools/package-bin`.
+The build writes the explicitly named unsigned-development ZIP into
+`dist-clock/`; no system Python installation is required to run the bundle.
+
 ## Customer flow
 
 1. Plug the Uno into USB. Select its USB device in the **USB connection** panel.
@@ -21,7 +38,13 @@ background worker, with native controls for configuration and calibration.
    then use lower/raise at a held 12:30 reference (12:30:30 with seconds). Verify fixed
    values or sweep, then Save. Drafts remain in RAM until Save; Cancel restores prior
    settings. Ten idle minutes hold outputs at zero. Closing normally cancels a wizard;
-   unexpected disconnect uses the firmware timeout.
+   unexpected disconnect uses the firmware timeout. When USB is lost, the app
+   clears the stale status and wizard, reports the failure, and enables device
+   refresh; it does not claim unsaved calibration was canceled. A still-powered
+   board may remain in calibration until its idle/sweep timeout; reconnect to
+   inspect and cancel if needed. Firmware install failures clear the pending
+   automatic action and allow a deliberate retry; the app will not automatically
+   reconnect to an unrelated R4.
 
 Both onboard and external buttons work on R3/R4. Hold both for three seconds on R4
 to resume NTP after manual time adjustment. The RTC remains optional/not used.
@@ -89,7 +112,7 @@ verifies Developer ID signing, submits to Apple, requires Accepted, staples the
 notarization ticket, validates it and runs Gatekeeper assessment before archiving.
 Unsigned local development builds are allowed; they are not customer releases.
 
-Tagged GitHub releases fail closed without signing secrets. Configure the six
+Tagged GitHub releases exclude unsigned macOS builds from the release page; such builds remain clearly labeled development artifacts in Actions. Configure the six
 repository secrets named in `configure_macos_ci.py`; it imports the .p12 into an
 ephemeral runner keychain, configures notarization, and never prints key material or
 passwords. Do not put .p12/private keys in this repository. Windows signing is not

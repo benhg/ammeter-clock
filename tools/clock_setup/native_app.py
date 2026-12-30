@@ -67,7 +67,7 @@ def manual_time_epoch(state,value,now):
 
 class Window(QtWidgets.QMainWindow):
     def __init__(self,device=None,auto_refresh=True):
-        super().__init__();self.device=device or Device();self.state=None;self.working=False;self.worker=None;self.step=0;self.closing=False;self.polling=False;self.clock_epoch=None;self.clock_received=0;self.time_dirty=False;self.after_flash=None;self.flash_port=None
+        super().__init__();self.device=device or Device();self.state=None;self.working=False;self.worker=None;self.step=0;self.closing=False;self.polling=False;self.clock_epoch=None;self.clock_received=0;self.time_dirty=False;self.after_flash=None;self.flash_port=None;self.flash_serial=None;self.flash_board=None;self.handled_job=None
         self.setWindowTitle('KN6UBF Clock Setup');self.resize(900,810)
         root=QtWidgets.QWidget();self.setCentralWidget(root);layout=QtWidgets.QVBoxLayout(root)
         title=label('KN6UBF · Clock Setup');font=title.font();font.setPointSize(22);title.setFont(font);layout.addWidget(title)
@@ -159,14 +159,39 @@ class Window(QtWidgets.QMainWindow):
         self.worker=Work(fn)
         def finish(value,error):
             self.working=False
-            if error:
-                self.notice.setText(error)
-                if not self.device.serial:self.state=None;self.connection.setText('Not connected — install clock firmware if this is first-time setup.');self.tabs.setCurrentWidget(self.flash_page)
-            else:
-                if success:success(value)
-                if message:self.notice.setText(message)
-            self.polling=False;self.controls();self.worker=None
+            try:
+                if error:
+                    self.notice.setText(error)
+                    if not self.device.serial:
+                        self.connection_lost(error)
+                else:
+                    if success:success(value)
+                    if message:self.notice.setText(message)
+            except Exception as exc:
+                self.notice.setText('Could not update the interface: '+str(exc))
+                if not self.device.serial:self.connection_lost(str(exc))
+            finally:
+                self.polling=False;self.worker=None;self.controls()
         self.worker.signals.done.connect(finish,QtCore.Qt.QueuedConnection);QtCore.QThreadPool.globalInstance().start(self.worker)
+    def connection_lost(self,error):
+        was_connected=bool(self.state)
+        calibrating=bool(self.state and self.state.get('cal_active'))
+        self.state=None;self.clock_epoch=None;self.time_dirty=False;self.step=0
+        self.password.clear();self.show_password.setChecked(False)
+        self.connection.setText('USB disconnected' if was_connected else 'Not connected')
+        self.clock_status.setText('Connect to read the clock.')
+        self.tick_clock();self.render_cal()
+        if calibrating:
+            error+=' Calibration cancellation could not be confirmed. If still powered, the clock will hold outputs at zero after its firmware timeout. Reconnect to check.'
+        self.notice.setText(error)
+        if not was_connected:self.tabs.setCurrentWidget(self.flash_page)
+        # Remove stale devices and leave the user a refresh/reconnect path.
+        self.ports.clear()
+    def mark_disconnected(self):
+        self.state=None;self.clock_epoch=None;self.time_dirty=False;self.step=0
+        self.connection.setText('Disconnected');self.clock_status.setText('Connect to read the clock.')
+        self.password.clear();self.show_password.setChecked(False)
+        self.tick_clock();self.render_cal()
     def refresh(self):
         def done(rows):
             previous=self.ports.currentData();self.ports.clear()
@@ -191,9 +216,11 @@ class Window(QtWidgets.QMainWindow):
     def disconnect(self):
         def work():
             with self.device.lock:
-                if self.state and self.state.get('cal_active'):self.device.command(dict(action='calibration',operation='cancel'))
-                self.device.close()
-        def done(_):self.state=None;self.clock_epoch=None;self.time_dirty=False;self.connection.setText('Disconnected');self.password.clear();self.tick_clock()
+                try:
+                    if self.state and self.state.get('cal_active'):self.device.command(dict(action='calibration',operation='cancel'))
+                finally:
+                    self.device.close()
+        def done(_):self.mark_disconnected()
         self.run(work,done,'Disconnected.')
     def command(self,data,after=None,message=None):
         def done(s):
@@ -256,7 +283,7 @@ class Window(QtWidgets.QMainWindow):
         if not s.get('time_valid'):self.clock_epoch=None
         elif self.clock_epoch is None or load or abs(s['local_epoch']-(self.clock_epoch+now-self.clock_received))>1.5:self.clock_epoch=s['local_epoch'];self.clock_received=now
         self.tick_clock()
-        self.clock_status.setText(('NTP paused · manually set' if s.get('manual_override') else 'Time source: '+s.get('source','unset'))+' · '+('Meters enabled' if s.get('enabled') else 'Meters disabled'))
+        self.clock_status.setText(('NTP paused · manually set' if s.get('manual_override') else ('Restored saved time (approximate)' if s.get('source')=='restored' else 'Time source: '+s.get('source','unset')))+' · '+('Meters enabled' if s.get('enabled') else 'Meters disabled'))
         if s.get('cal_timeout'):self.notice.setText('Calibration timed out. Outputs held at zero. Start again or enable meters.')
         self.wifi_status.setText('Wi-Fi connected' if s.get('wifi_connected') else 'Network saved; waiting for connection' if s.get('wifi_configured') else 'No network configured')
         if s.get('timezone_stale'):self.notice.setText('Refresh the saved timezone schedule from this app.')
@@ -314,7 +341,8 @@ class Window(QtWidgets.QMainWindow):
         self.disable.setEnabled(ready)
     def poll(self):
         if self.state and not self.working and not self.device.busy:
-            if self.time_dirty or isinstance(QtWidgets.QApplication.focusWidget(),(QtWidgets.QLineEdit,QtWidgets.QSpinBox,QtWidgets.QComboBox,QtWidgets.QTimeEdit)):return
+            # STATUS does not reload editable fields. Continue checking the link
+            # while a user edits a time or calibration value.
             self.polling=True;self.command(dict(action='status'))
     def scan_needs_upgrade(self):
         return bool(self.state and (not self.state.get('wifi_scan_supported') or (self.state.get('wifi_connected') and not self.state.get('wifi_scan_disconnect_supported'))))
@@ -374,29 +402,34 @@ class Window(QtWidgets.QMainWindow):
               'Update the R4 Wi-Fi module to 0.6.1? This replaces the current sketch temporarily. Keep USB connected until the update finishes. Then unplug/replug when prompted and restore clock firmware here. Compatible calibration and Wi-Fi settings are retained. Internet access is required.')
         if QtWidgets.QMessageBox.question(self,'Update R4 Wi-Fi firmware',text)!=QtWidgets.QMessageBox.Yes:return
         row=self.ports.currentData()
+        if not row:self.notice.setText('Refresh USB devices and select the R4 first.');return
+        self.handled_job=None
         def done(_):
             self.state=None;self.clock_epoch=None;self.connection.setText('Updating R4 Wi-Fi module…');self.tabs.setCurrentWidget(self.flash_page)
         self.run(lambda:self.device.update_wifi(row['port'],retrying=pending),done)
     def restore_wifi(self):
         if QtWidgets.QMessageBox.question(self,'Confirm power cycle','Have you unplugged ALL power for five seconds and reconnected the original R4? Never restore while the board is in ESP download mode.')!=QtWidgets.QMessageBox.Yes:return
-        self.after_flash=('status',);self.flash_port=(getattr(self.device,'wifi_pending',None) or {}).get('port')
+        record=getattr(self.device,'wifi_pending',None) or {}
+        self.after_flash=('status',);self.flash_port=record.get('port');self.flash_serial=record.get('serial_number');self.flash_board='uno-r4-wifi';self.handled_job=None
         def done(_):self.state=None;self.connection.setText('Restoring clock firmware…')
         self.run(lambda:self.device.restore_clock(power_cycled=True),done)
     def flash(self,after=None):
         text='Replace the Arduino sketch with clock firmware? Compatible saved calibration and Wi-Fi settings are retained.'
         if after:text+=' Then reconnect automatically and '+('disconnect Wi-Fi to search for networks.' if after[0]=='scan' else 'apply the selected timezone.' if after[0] in ('zone','time') else 'start calibration or the selected sweep.')
         if QtWidgets.QMessageBox.question(self,'Install firmware',text)!=QtWidgets.QMessageBox.Yes:return
-        row=self.ports.currentData();board=self.boards.currentData();self.flash_port=row['port'];self.after_flash=after
+        row=self.ports.currentData();board=self.boards.currentData()
+        if not row:self.notice.setText('Refresh USB devices and select the clock first.');return
+        self.flash_port=row['port'];self.flash_serial=row.get('serial_number');self.flash_board=board;self.after_flash=after;self.handled_job=None
         def done(_):self.state=None;self.clock_epoch=None;self.connection.setText('Installing firmware…');self.notice.setText('Installing firmware. Keep USB connected.');self.controls()
         self.run(lambda:self.device.flash(row['port'],board),done)
     def resume_after_flash(self,action):
         def work():
             deadline=time.monotonic()+15
             while True:
-                rows=self.device.boards();row=next((r for r in rows if r['port']==self.flash_port),None)
-                if not row:
-                    candidates=[r for r in rows if r.get('board')=='uno-r4-wifi']
-                    if len(candidates)==1:row=candidates[0]
+                rows=self.device.boards()
+                candidates=[r for r in rows if (not r.get('recognized') or r.get('board')==self.flash_board)
+                            and ((r.get('serial_number')==self.flash_serial) if self.flash_serial else (r['port']==self.flash_port))]
+                row=candidates[0] if len(candidates)==1 else None
                 if row:break
                 if time.monotonic()>=deadline:raise RuntimeError('Firmware installed. Refresh USB devices and connect to finish.')
                 time.sleep(.25)
@@ -418,13 +451,17 @@ class Window(QtWidgets.QMainWindow):
         self.run(work,done)
     def poll_job(self):
         job=self.device.job_state()
-        if self.device.busy and job['state']!='running':return
+        if self.working or (self.device.busy and job['state']!='running'):return
         if job['state']=='running':self.log.setPlainText(job['log']);self.controls()
-        elif job['state']=='reconnect':
+        elif job['state']=='reconnect' and self.handled_job!=('reconnect',job['log']):
+            self.handled_job=('reconnect',job['log'])
             self.log.setPlainText(job['log']);self.notice.setText('Unplug all power for five seconds, reconnect, then restore clock firmware below.');self.connection.setText('Waiting for power cycle');self.controls()
-        elif job['state'] in ['done','error'] and job['log']!=self.log.toPlainText():
+        elif job['state'] in ['done','error'] and self.handled_job!=(job['state'],job['log']):
+            self.handled_job=(job['state'],job['log'])
             self.log.setPlainText(job['log']);self.notice.setText('Firmware installed. Refresh USB devices, then Connect.' if job['state']=='done' else 'Firmware installation failed. See the log.');self.controls()
             after=self.after_flash;self.after_flash=None
+            if job['state']=='error':
+                self.mark_disconnected();self.ports.clear();self.controls()
             if job['state']=='done':
                 if after:self.resume_after_flash(after)
                 else:self.refresh()

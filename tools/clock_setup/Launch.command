@@ -8,4 +8,4 @@ if ! command -v python3 >/dev/null; then
 fi
 if [ ! -x .venv-clock/bin/python ]; then python3 -m venv .venv-clock; fi
 .venv-clock/bin/python -m pip -q install -r tools/clock_setup/requirements.txt
-.venv-clock/bin/python tools/clock_setup/app.py
+.venv-clock/bin/python tools/clock_setup/native_app.py

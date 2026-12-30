@@ -141,30 +141,41 @@ class Device:
         return rows
 
     def close(self):
-        if self.serial:
-            self.serial.close()
-        self.serial = None
+        # Clear ownership first: a disconnected driver may raise on close.
+        connection, self.serial = self.serial, None
         self.port = None
+        if connection:
+            try:
+                connection.close()
+            except OSError:
+                pass
 
     def request(self, command):
         if not self.serial:
             raise RuntimeError("Connect to the clock first")
         try:
             self.serial.reset_input_buffer()
-            self.serial.write((command + "\n").encode("ascii"))
-            self.serial.flush()
-            deadline = time.monotonic() + (45 if command == "WIFI_SCAN" else 12)
+            # A bounded write plus the protocol acknowledgement is enough.
+            # flush() calls tcdrain on macOS and can block on surprise USB removal.
+            payload = (command + "\n").encode("ascii")
+            sent = self.serial.write(payload)
+            if sent is not None and sent != len(payload):
+                raise OSError("Short serial write")
+            deadline = time.monotonic() + (45 if command == "WIFI_SCAN" else 3 if command == "STATUS" else 12)
             while time.monotonic() < deadline:
                 line = self.serial.readline(8192).decode("utf-8", errors="replace").strip()
                 if line.startswith("OK "):
-                    return json.loads(line[3:])
+                    reply = json.loads(line[3:])
+                    if not isinstance(reply, dict):
+                        raise ValueError("Malformed clock reply")
+                    return reply
                 if line.startswith("ERR "):
                     raise RuntimeError("Clock rejected the request: " + line[4:])
             self.close()
-            raise RuntimeError("No clock reply. Flash the clock firmware, check the USB connection, and reconnect.")
+            raise RuntimeError("No clock reply. Check the USB cable, refresh devices and reconnect. Install firmware only for first-time setup or an incompatible sketch.")
         except (OSError, ValueError) as exc:
             self.close()
-            raise RuntimeError("USB communication failed; reconnect the clock") from exc
+            raise RuntimeError("USB connection lost or invalid reply. Check the cable, refresh devices and reconnect.") from exc
 
     def connect(self, port):
         with self.lock:
@@ -286,7 +297,7 @@ class Device:
             if not power_cycled:raise RuntimeError('Unplug all power and reconnect before restoring the clock')
             row=wifi_update.match_board(self.boards(),self.wifi_pending)
             self.close();self.busy=True;self.set_job('running','Restoring clock firmware… Keep USB connected.\n')
-        threading.Thread(target=self._flash,args=(row['port'],'uno-r4-wifi',True),daemon=True).start()
+        threading.Thread(target=self._flash,args=(row['port'],'uno-r4-wifi',True,row),daemon=True).start()
         return {'started':True}
 
     def flash(self, port, board):
@@ -306,10 +317,10 @@ class Device:
             self.busy = True
             self.close()
             self.set_job("running", "Preparing firmware…\n")
-        threading.Thread(target=self._flash, args=(port, board), daemon=True).start()
+        threading.Thread(target=self._flash, args=(port, board, False, row), daemon=True).start()
         return {"started": True}
 
-    def _flash(self, port, board, restoring=False):
+    def _flash(self, port, board, restoring=False, expected=None):
         log = ""
         try:
             cli = find_cli()
@@ -329,8 +340,12 @@ class Device:
                 commands = [([cli,"compile","--fqbn",fqbn,"--build-path",build,str(ROOT/"firmware/AmmeterClock")],"Compiling"),
                             ([cli,"upload","--fqbn",fqbn,"--port",port,"--input-dir",build,str(ROOT/"firmware/AmmeterClock")],"Uploading")]
                 for command, label in commands:
+                    if label=="Uploading" and expected is not None:
+                        current=next((r for r in self.boards() if r['port']==port),None)
+                        if not current or (expected.get('serial_number') and current.get('serial_number')!=expected['serial_number']) or (current.get('recognized') and current.get('board')!=board):
+                            raise RuntimeError("Original Arduino disappeared or changed before upload; refresh and retry")
                     log += label + "…\n"; self.set_job(log=log)
-                    result = run_cli(command,capture_output=True,text=True,timeout=240)
+                    result = run_cli(command,capture_output=True,text=True,timeout=75 if label=="Uploading" else 240)
                     log += result.stdout + result.stderr
                     self.set_job(log=log)
                     if result.returncode:
@@ -353,7 +368,8 @@ class Device:
                 log += '\nWi-Fi firmware verified; saved settings verified. Clock firmware restored.\n'
             self.set_job("done",log + "\nFirmware uploaded. Refresh ports and connect to configure.\n")
         except Exception as exc:
-            self.set_job("error",log + "\n" + str(exc))
+            self.close()
+            self.set_job("error",log + "\n" + str(exc) + "\nCheck USB, refresh devices, and retry the intended operation.")
         finally:
             with self.lock:
                 self.busy = False
