@@ -20,7 +20,8 @@ and Wi-Fi retained; seconds defaults off. The running clock is not flashed autom
 Both onboard and external HOUR/MINUTE buttons work on R3 and R4 WiFi. Holding
 both for three seconds resumes Wi-Fi/NTP on R4; individual time adjustments pause
 NTP until that gesture, USB Resume NTP or restart. An RTC is optional and not read
-by this firmware; R3 must be set again after power loss. R4 can resync over Wi-Fi.
+by this firmware; both boards restore the last saved timestamp after power loss.
+It does not account for elapsed downtime; R4 can resync over Wi-Fi.
 
 - [Firmware, serial protocol and limitations](firmware/README.md)
 - [Setup app instructions](tools/clock_setup/README.md)

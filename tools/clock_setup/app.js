@@ -36,7 +36,7 @@ function controls(){
 function render(s, loadFields=false){
   status=s; connected=true;
   $('clock').textContent=s.time_valid ? new Date(s.local_epoch*1000).toISOString().slice(11,19) : '— : — : —';
-  $('source').textContent= s.time_valid ? `${s.board} · ${s.source==='ntp'?'NTP synchronized':s.source==='buttons'?'Set with buttons':'Set from computer'}${s.manual_override?' · NTP paused until restart':''}` : `${s.board} · waiting for time`;
+  $('source').textContent= s.time_valid ? `${s.board} · ${s.source==='ntp'?'NTP synchronized':s.source==='buttons'?'Set with buttons':s.source==='restored'?'Restored saved time (approximate)':'Set from computer'}${s.manual_override?' · NTP paused until restart':''}` : `${s.board} · waiting for time`;
   $('wifi-state').textContent=!s.wifi_supported?'Uno R3 has no onboard Wi-Fi. Use computer time or the buttons.':s.wifi_connected?'Connected to Wi-Fi. '+(s.manual_override?'NTP is paused.':s.source==='ntp'?'NTP has set the clock.':'Waiting for an NTP reply.') : s.wifi_configured?'Network saved; waiting for Wi-Fi connection.':'No network configured.';
   $('output-state').textContent=!s.dac_ready?'DAC is not responding. Outputs cannot be verified; check hardware and restart.':s.enabled?(s.time_valid?'Meters enabled.':'Meters enabled in settings, held at zero until time is set.'):'Meters disabled; zero output requested.';
   if(s.test_active)$('output-state').textContent=`Test pattern: hours ${s.test_hour}/12 · minutes ${s.test_minute}/60${s.seconds_enabled?` · seconds ${s.test_minute}/60`:""}. Returns to the current time automatically.`;

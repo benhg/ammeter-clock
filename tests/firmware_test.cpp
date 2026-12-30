@@ -20,6 +20,13 @@ int main() {
   send("ZONE -480 1"); assert(settings.offsetMinutes == -480 && settings.dst == 1);
   send("TIME 1793215800"); assert(timeValid && manualOverride);
   send("STATUS"); assert(Serial.output.find("\"manual_override\":true")!=std::string::npos);
+  setup();assert(timeValid&&utcEpoch==1793215800&&!manualOverride&&!strcmp(timeSource,"restored"));
+  send("STATUS");assert(Serial.output.find("\"source\":\"restored\"")!=std::string::npos);
+  // The newest damaged record must not erase the last good record.
+  send("TIME 1793215860");EEPROM.data[SavedTime::address(SavedTime::active)+6]^=1;
+  setup();assert(timeValid&&utcEpoch==1793215800);
+  // A repeat of the same timestamp does not write any bytes.
+  auto restoreWrites=EEPROM.writes;send("TIME 1793215800");assert(EEPROM.writes==restoreWrites);
   send("SCALE 3750 4095"); send("OUTPUT 1"); assert(settings.enabled);
   // 2026-01-01 20:30 UTC = 12:30 Pacific standard time.
   setClock(dateEpoch(2026,1,1)+20*3600+30*60,"usb");
@@ -58,7 +65,9 @@ int main() {
   uint32_t t=utcEpoch;
   fakeNow+=620;loop(); // repeat event is queued after 800ms held
   fakeNow+=180;loop(); assert(utcEpoch==t+3600);
+  auto adjusted=utcEpoch;
   pins[2]=HIGH;loop();fakeNow+=31;loop();assert(!hourButton.stable);
+  uint32_t savedEpoch=0;assert(SavedTime::load(savedEpoch)&&savedEpoch==adjusted);
   // A two-button hold cancels both pending clicks and preserves time/settings.
   pins[2]=pins[3]=LOW;loop();t=utcEpoch;
   fakeNow+=31;loop();fakeNow+=3000;loop();assert(chordFired&&utcEpoch==t+3);
