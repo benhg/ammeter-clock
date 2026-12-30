@@ -47,15 +47,12 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
         run: python tools/clock_setup/configure_macos_ci.py
-      - name: Explain deferred macOS downloads
+      - name: Explain development-only macOS downloads
         if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && env.CAN_SIGN_MAC != 'true'
-        run: echo '::notice::macOS release downloads omitted because signing credentials are unavailable. Upload a locally signed and notarized build after Apple accepts it.'
+        run: echo '::notice::No signing credentials: building a development-only macOS bundle in Actions artifacts, excluded from customer release downloads.'
       - run: python tools/clock_setup/build_app.py
-        if: "!(runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && env.CAN_SIGN_MAC != 'true')"
       - run: python tools/clock_setup/smoke_app.py
-        if: "!(runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && env.CAN_SIGN_MAC != 'true')"
       - uses: actions/upload-artifact@v4
-        if: "!(runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && env.CAN_SIGN_MAC != 'true')"
         with:
           name: clock-setup-${{ matrix.label }}
           path: |
@@ -89,6 +86,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd downloads
+          # Unsigned macOS bundles are for development only, not customer releases.
+          rm -f -- *-unsigned-development.zip
           sha256sum * > SHA256SUMS.txt
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             if [ -f "../release-notes/$TAG.md" ]; then
