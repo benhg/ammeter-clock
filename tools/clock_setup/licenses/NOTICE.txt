@@ -1,4 +1,4 @@
-KN6UBF Clock Setup includes unmodified Qt 6.10.2, PySide6 Essentials 6.10.2
+Ammeter Clock includes unmodified Qt 6.10.2, PySide6 Essentials 6.10.2
 and Shiboken6, available under LGPLv3 and applicable Qt exceptions. Copies of
 licenses accompany this application. Source and replacement/relinking information:
 https://download.qt.io/official_releases/QtForPython/pyside6/

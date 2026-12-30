@@ -9,6 +9,7 @@ def main():
     output.mkdir(exist_ok=True)
     for name in ('index.html','app.js','web_serial.js','calibration.js','style.css'):
         shutil.copyfile(source/name,output/name)
+    shutil.copyfile(source/'assets/app-icon.png',output/'app-icon.png')
     (output/'.nojekyll').touch()
     print(output)
 

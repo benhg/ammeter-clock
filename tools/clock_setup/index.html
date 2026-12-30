@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>KN6UBF · Clock setup</title><link rel="stylesheet" href="./style.css"><script src="./web_serial.js" defer></script><script src="./calibration.js" defer></script><script src="./app.js" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ammeter Clock</title><link rel="icon" type="image/png" href="./app-icon.png"><link rel="stylesheet" href="./style.css"><script src="./web_serial.js" defer></script><script src="./calibration.js" defer></script><script src="./app.js" defer></script></head>
 <body><main>
-<header><span class="eyebrow">KN6UBF / ANALOG CLOCK</span><h1>A little time to set things up.</h1><p>Flash your Uno, set the time, and give your clock a network to call home.</p></header>
+<header><span class="eyebrow">AMMETER CLOCK</span><h1>Configure your clock</h1><p>Flash your Uno, set the time, and give your clock a network to call home.</p></header>
 <div id="notice" role="status">Connect your clock with a USB data cable.</div>
 <section id="desktop-downloads" hidden><div class="section-title"><span>↓</span><h2>Get the desktop app</h2></div>
-<p>Download, extract, and open <strong>KN6UBF Clock Setup</strong>. It opens this setup interface in your browser and handles firmware flashing locally. Python and Arduino CLI are included; board support downloads on the first flash.</p>
+<p>Download, extract, and open <strong>Ammeter Clock</strong>. It opens a native desktop interface and handles firmware flashing locally. Python and Arduino CLI are included; board support downloads on the first flash.</p>
 <div class="downloads"><a class="download" href="https://github.com/benhg/ammeter-clock/releases/latest/download/clock-setup-Windows-x64.zip">Windows · 64-bit</a><a class="download" href="https://github.com/benhg/ammeter-clock/releases/latest/download/clock-setup-macOS-arm64.zip">Mac · Apple silicon</a><a class="download" href="https://github.com/benhg/ammeter-clock/releases/latest/download/clock-setup-macOS-x64.zip">Mac · Intel</a><a class="download" href="https://github.com/benhg/ammeter-clock/releases/latest/download/clock-setup-Linux-x64.tar.gz">Linux · 64-bit</a></div>
-<p class="hint">The first builds are unsigned; macOS apps are not notarized. Linux needs a desktop browser and USB serial permissions. <a href="https://github.com/benhg/ammeter-clock/releases/latest">Release notes and checksums</a></p></section>
+<p class="hint">Customer macOS releases are signed and notarized; if no Mac download is listed, a qualified build is not yet available. Linux needs desktop GUI libraries and USB serial permissions. <a href="https://github.com/benhg/ammeter-clock/releases/latest">Release notes and checksums</a></p></section>
 <section class="connection"><div class="section-title"><span>01</span><h2>Connect &amp; update</h2></div>
 <div class="row"><label>USB device<select id="port"><option value="">Select a device</option></select></label><button id="refresh" class="quiet">Refresh</button></div>
 <label>Arduino model<select id="board"><option value="uno-r4-wifi">Uno R4 WiFi</option><option value="uno-r3">Uno R3</option></select></label>

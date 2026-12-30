@@ -6,7 +6,7 @@ These are functional acceptance checks, not regulatory certification.
 
 ## R4 WiFi firmware preparation
 
-1. In Clock Setup's **Install / update firmware** tab, choose
+1. In Ammeter Clock's **Install / update firmware** tab, choose
    **Update R4 Wi-Fi firmware** (the app bundles Arduino's official updater). Use the release qualified for the production batch;
    **0.6.1 is the currently bench-tested version**. Qualify newer releases before
    substituting them. Updating our clock sketch alone does not update this module.

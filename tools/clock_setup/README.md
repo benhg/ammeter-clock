@@ -1,13 +1,17 @@
-# KN6UBF Clock Setup — native desktop app 0.6.0
+# Ammeter Clock — native desktop app 0.7.0
 
 Qt Widgets application for Windows, macOS and Linux. There is no embedded browser,
 localhost server, HTTP API or browser tab. USB and Arduino CLI operations run in a
 background worker, with native controls for configuration and calibration.
 
+The app is branded **Ammeter Clock**. Its custom icon is packaged for macOS,
+Windows and the native Qt interface. The previous macOS bundle identifier and
+Wi-Fi-update recovery path deliberately remain stable for existing installations.
+
 ## Downloads
 
 On macOS, download the architecture-specific ZIP from [Releases](https://github.com/benhg/ammeter-clock/releases),
-extract **KN6UBF Clock Setup.app**, and drag it into Applications. Double-click
+extract **Ammeter Clock.app**, and drag it into Applications. Double-click
 the app; Python and both Arduino tools are included. Never use the repository
 source ZIP as a customer installer. If a signed/notarized Mac ZIP is absent,
 a development-only app bundle is available from the corresponding Desktop apps
@@ -104,13 +108,28 @@ store-credentials clock-notary` (interactive prompts; never commit secrets), the
 ```sh
 export MACOS_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)'
 export MACOS_NOTARY_PROFILE=clock-notary
-python tools/clock_setup/build_app.py
+python tools/clock_setup/build_app.py --macos-release
+python tools/clock_setup/smoke_app.py
 ```
 
 PyInstaller signs nested binaries and the bundle with hardened runtime. The build
 verifies Developer ID signing, submits to Apple, requires Accepted, staples the
 notarization ticket, validates it and runs Gatekeeper assessment before archiving.
 Unsigned local development builds are allowed; they are not customer releases.
+The build manifest in `dist-clock/build-result.json` records the exact app path
+before notarization. If waiting times out, preserve the original bundle and its
+`notarization.json` record, then resume without signing or rebuilding:
+
+```sh
+python tools/clock_setup/build_app.py --macos-release \
+  --resume-app "/path/to/Ammeter Clock.app" --resume-id "<submission UUID>"
+python tools/clock_setup/smoke_app.py
+```
+
+Only a manifest with `status: notarized` and a successful smoke test of the
+extracted ZIP qualifies a Mac customer download. Do not upload a stale ZIP from
+a previous build just because it has the release filename. See the
+[Mac release checklist](../../docs/MACOS-RELEASE.md).
 
 Tagged GitHub releases exclude unsigned macOS builds from the release page; such builds remain clearly labeled development artifacts in Actions. Configure the six
 repository secrets named in `configure_macos_ci.py`; it imports the .p12 into an

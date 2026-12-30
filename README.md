@@ -1,4 +1,4 @@
-# KN6UBF analog meter clock
+# Ammeter Clock
 
 An Arduino Uno shield driving a 0–15 V hour meter and 0–100 µA minute meter.
 The built, calibrated clock uses Rev F4 (root KiCad project). **Rev 2** adds a
@@ -7,7 +7,7 @@ under [hardware/rev2](hardware/rev2/README.md), with its own fabrication archive
 Rev 2 passes ERC, DRC, netlist, Uno geometry and interface simulations; its new
 mechanicals and seconds channel still need a physical prototype.
 
-[Clock Setup](https://benhg.github.io/ammeter-clock/) configures time, timezone,
+[Ammeter Clock](https://benhg.github.io/ammeter-clock/) configures time, timezone,
 Wi-Fi and calibration over USB. [Download a desktop app](https://github.com/benhg/ammeter-clock/releases)
 for Windows, macOS or Linux to flash firmware as well. The native desktop app uses Qt Widgets and includes Python and Arduino CLI;
 first flash downloads board support. Firmware installation is separate from connecting.

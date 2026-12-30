@@ -5,6 +5,11 @@ on:
     branches: ['main']
     paths: ['tools/clock_setup/**', 'firmware/**', 'tests/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
+    inputs:
+      sign_macos:
+        description: Sign/notarize the Mac artifacts for release qualification (requires signing secrets)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -37,8 +42,13 @@ jobs:
           QT_QPA_PLATFORM: offscreen
       - run: node tests/web_serial_test.js
       - run: node tests/calibration_ui_test.js
+      - name: Require credentials for requested signing qualification
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.sign_macos && env.CAN_SIGN_MAC != 'true'
+        run: |
+          echo '::error::Signing qualification requires all six Apple Actions secrets.'
+          exit 1
       - name: Configure signed macOS release
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && env.CAN_SIGN_MAC == 'true'
+        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_macos)) && env.CAN_SIGN_MAC == 'true'
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -51,7 +61,16 @@ jobs:
         if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && env.CAN_SIGN_MAC != 'true'
         run: |
           echo '::notice::No signing credentials: building a development-only macOS bundle in Actions artifacts, excluded from customer release downloads.'
-      - run: python tools/clock_setup/build_app.py
+      - name: Build signed Mac bundle
+        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_macos)) && env.CAN_SIGN_MAC == 'true'
+        run: python tools/clock_setup/build_app.py --macos-release
+      - name: Build other and development bundles
+        if: runner.os != 'macOS' || env.CAN_SIGN_MAC != 'true' || (!startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.sign_macos))
+        run: python tools/clock_setup/build_app.py
+      - name: Verify signed Mac deliverable
+        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_macos)) && env.CAN_SIGN_MAC == 'true'
+        run: |
+          python -c 'import json; from pathlib import Path; d=json.loads(Path("dist-clock/build-result.json").read_text()); assert d["status"] == "notarized" and Path(d["archive"]).is_file(), d'
       - run: python tools/clock_setup/smoke_app.py
       - uses: actions/upload-artifact@v4
         with:
@@ -92,9 +111,9 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             if [ -f "../release-notes/$TAG.md" ]; then
-              gh release create "$TAG" --verify-tag --title "Clock Setup $TAG" --notes-file "../release-notes/$TAG.md"
+              gh release create "$TAG" --verify-tag --title "Ammeter Clock $TAG" --notes-file "../release-notes/$TAG.md"
             else
-              gh release create "$TAG" --verify-tag --title "Clock Setup $TAG" --generate-notes
+              gh release create "$TAG" --verify-tag --title "Ammeter Clock $TAG" --generate-notes
             fi
           fi
           gh release upload "$TAG" ./* --clobber

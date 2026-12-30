@@ -4,12 +4,13 @@ import argparse,json,sys,time
 from datetime import datetime,timezone,timedelta
 from calendar import monthrange
 from pathlib import Path
-from PySide6 import QtCore,QtWidgets
+from PySide6 import QtCore,QtGui,QtWidgets
+from branding import APP_NAME,APP_VERSION,ASSETS
 from app import Device,ROOT,find_cli,run_cli
 from timezones import zone_names,load_zone
 from wifi_update import find_uploader
 
-VERSION='0.6.0'
+VERSION=APP_VERSION
 class WorkSignals(QtCore.QObject):
     done=QtCore.Signal(object,object)
 class Work(QtCore.QRunnable):
@@ -68,9 +69,9 @@ def manual_time_epoch(state,value,now):
 class Window(QtWidgets.QMainWindow):
     def __init__(self,device=None,auto_refresh=True):
         super().__init__();self.device=device or Device();self.state=None;self.working=False;self.worker=None;self.step=0;self.closing=False;self.polling=False;self.clock_epoch=None;self.clock_received=0;self.time_dirty=False;self.after_flash=None;self.flash_port=None;self.flash_serial=None;self.flash_board=None;self.handled_job=None
-        self.setWindowTitle('KN6UBF Clock Setup');self.resize(900,810)
+        self.setWindowTitle(APP_NAME);self.setWindowIcon(QtGui.QIcon(str(ASSETS/'app-icon.png')));self.resize(900,810)
         root=QtWidgets.QWidget();self.setCentralWidget(root);layout=QtWidgets.QVBoxLayout(root)
-        title=label('KN6UBF · Clock Setup');font=title.font();font.setPointSize(22);title.setFont(font);layout.addWidget(title)
+        title=label(APP_NAME);font=title.font();font.setPointSize(22);title.setFont(font);layout.addWidget(title)
         self.notice=label('Plug the Arduino into USB. Connect if clock firmware is installed, or install it below.');layout.addWidget(self.notice)
         box=QtWidgets.QGroupBox('USB connection');row=QtWidgets.QGridLayout(box);layout.addWidget(box)
         self.ports=QtWidgets.QComboBox();self.ports.setMinimumWidth(300);self.ports.setAccessibleName("USB device")
@@ -476,14 +477,15 @@ class Window(QtWidgets.QMainWindow):
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--self-test');args=parser.parse_args()
-    application=QtWidgets.QApplication(sys.argv[:1]);application.setApplicationName('KN6UBF Clock Setup');application.setOrganizationName('KN6UBF')
+    application=QtWidgets.QApplication(sys.argv[:1]);application.setApplicationName(APP_NAME);application.setOrganizationName('KN6UBF');application.setWindowIcon(QtGui.QIcon(str(ASSETS/'app-icon.png')))
     window=Window(auto_refresh=not bool(args.self_test))
     if args.self_test:
         assert (ROOT/'firmware/AmmeterClock/AmmeterClock.ino').is_file()
         result=run_cli([find_cli(),'version'],capture_output=True,text=True,check=True,timeout=30)
         updater=run_cli([find_uploader(__import__('app').BUNDLE,ROOT),'version'],capture_output=True,text=True,check=True,timeout=30)
         window.show();application.processEvents();assert window.connect_btn.text()=='Connect'
-        Path(args.self_test).write_text(json.dumps(dict(frozen=bool(getattr(sys,'frozen',False)),cli=result.stdout.strip(),ui='native-qt',version=VERSION,wifi_updater=updater.stdout.strip())))
+        assert window.windowTitle()==APP_NAME and not window.windowIcon().pixmap(32,32).isNull()
+        Path(args.self_test).write_text(json.dumps(dict(frozen=bool(getattr(sys,'frozen',False)),cli=result.stdout.strip(),ui='native-qt',name=APP_NAME,icon=not window.windowIcon().pixmap(32,32).isNull(),version=VERSION,wifi_updater=updater.stdout.strip())))
         window.close();return
     window.show();sys.exit(application.exec())
 if __name__=='__main__':main()

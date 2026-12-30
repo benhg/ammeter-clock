@@ -43,6 +43,10 @@ class NativeTests(unittest.TestCase):
         self.assertFalse(self.w.working)
     def click(self,w):w.click();self.wait()
     def connect(self):self.w.refresh();self.wait();self.click(self.w.connect_btn)
+    def test_product_identity_and_icon(self):
+        self.assertEqual(self.w.windowTitle(), "Ammeter Clock")
+        self.assertFalse(self.w.windowIcon().pixmap(32,32).isNull())
+
     def test_wifi_update_guides_reconnect_and_blocks_normal_upload(self):
         self.connect()
         self.device.wifi_pending=None

@@ -12,6 +12,7 @@ def state_path():
     if sys.platform == 'darwin':base=Path.home()/'Library/Application Support'
     elif sys.platform == 'win32':base=Path(os.environ.get('LOCALAPPDATA',Path.home()/'AppData/Local'))
     else:base=Path(os.environ.get('XDG_STATE_HOME',Path.home()/'.local/state'))
+    # Historical location intentionally retained: do not lose interrupted-update records on rename.
     return base/'KN6UBF Clock Setup'/'wifi-update.json'
 
 def save(path, value):
