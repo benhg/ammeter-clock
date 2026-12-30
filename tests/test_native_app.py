@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/clock_setup'))
-from PySide6 import QtWidgets
+from PySide6 import QtWidgets,QtCore,QtTest
 import native_app
 
 class Device:
@@ -11,7 +11,7 @@ class Device:
         self.serial=None;self.busy=False;self.commands=[];self.job={'state':'idle','log':''}
         import threading
         self.lock=threading.RLock()
-        self.s=dict(board='uno-r4-wifi',firmware='0.5.0',local_epoch=1793215800,time_valid=True,source='ntp',manual_override=False,wifi_supported=True,wifi_scan_supported=True,wifi_scan_disconnect_supported=True,timezone_supported=True,test_duration_supported=True,timezone_name="America/Los_Angeles",wifi_connected=True,enabled=True,dac_ready=True,cal_active=False,seconds_enabled=False,offset=-480,dst=1,hour_scale=3719,minute_scale=3413,second_scale=3360)
+        self.s=dict(board='uno-r4-wifi',firmware='0.5.0',epoch=1793241000,local_epoch=1793215800,time_valid=True,source='ntp',manual_override=False,wifi_supported=True,wifi_scan_supported=True,wifi_scan_disconnect_supported=True,timezone_supported=True,test_duration_supported=True,timezone_name="America/Los_Angeles",wifi_connected=True,enabled=True,dac_ready=True,cal_active=False,seconds_enabled=False,offset=-480,dst=1,hour_scale=3719,minute_scale=3413,second_scale=3360)
     def boards(self):return [dict(port='test',name='Test R4',board='uno-r4-wifi',recognized=True)]
     def connect(self,port):self.serial=True;return dict(self.s)
     def close(self):self.serial=None
@@ -19,6 +19,8 @@ class Device:
     def scan_networks(self):return [dict(ssid='Test WiFi',rssi=-40,open=False),dict(ssid='Open WiFi',rssi=-60,open=True)]
     def command(self,data):
         self.commands.append(data)
+        if data['action']=='time':
+            offset=self.s['local_epoch']-self.s['epoch'];self.s.update(epoch=data['epoch'],local_epoch=data['epoch']+offset,time_valid=True,manual_override=True,source='usb')
         if data['action']=='calibration':
             op=data['operation']
             if op=='begin':self.original=dict(self.s);self.s.update(cal_active=True,draft_hour=3719,draft_minute=3413,draft_second=3360,draft_seconds_enabled=data['seconds'])
@@ -110,6 +112,43 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(self.w.clock_received,100)
         with patch('native_app.time.monotonic',return_value=102):self.w.tick_clock()
         self.assertEqual(self.w.clock.text(),time.strftime('%H:%M:%S',time.gmtime(self.device.s['local_epoch']+2)))
+    def test_direct_time_entry_preserves_draft_and_saves_only_on_click(self):
+        self.connect()
+        self.assertTrue(self.w.manual_save.isHidden())
+        self.w.show();self.qt.processEvents()
+        self.w.clock.setFocus();self.w.clock.setSelectedSection(QtWidgets.QDateTimeEdit.HourSection)
+        QtTest.QTest.keyClicks(self.w.clock,'13')
+        self.w.clock.setSelectedSection(QtWidgets.QDateTimeEdit.MinuteSection)
+        QtTest.QTest.keyClicks(self.w.clock,'41')
+        self.w.clock.setSelectedSection(QtWidgets.QDateTimeEdit.MinuteSection)
+        QtTest.QTest.keyClick(self.w.clock,QtCore.Qt.Key_Up)
+        self.w.clock.setSelectedSection(QtWidgets.QDateTimeEdit.SecondSection)
+        QtTest.QTest.keyClicks(self.w.clock,'15')
+        self.assertEqual(self.w.clock.time(),QtCore.QTime(13,42,15))
+        self.assertFalse(self.w.manual_save.isHidden())
+        self.assertFalse(self.device.commands)
+        self.w.tick_clock()
+        self.w.render(dict(self.device.s,local_epoch=self.device.s['local_epoch']+1))
+        self.assertEqual(self.w.clock.text(),'13:42:15')
+        self.click(self.w.manual_save)
+        expected=(1793215800//86400)*86400+13*3600+42*60+15+7*3600
+        self.assertEqual(self.device.commands,[dict(action='time',epoch=expected)])
+        self.assertEqual(self.device.s['local_epoch']%86400,13*3600+42*60+15)
+        self.assertTrue(self.w.manual_save.isHidden())
+        self.assertTrue(self.w.state['manual_override'])
+        self.w.clock.setTime(QtCore.QTime(2,3,4));self.click(self.w.manual_cancel)
+        self.assertEqual(len(self.device.commands),1)
+        self.assertTrue(self.w.manual_save.isHidden())
+    def test_manual_time_dst_gap_and_repeated_hour(self):
+        from datetime import datetime,timezone
+        def epoch(y,mo,d,h,m=0):return int(datetime(y,mo,d,h,m,tzinfo=timezone.utc).timestamp())
+        state=dict(time_valid=True,epoch=epoch(2026,3,8,16),local_epoch=epoch(2026,3,8,9),offset=-480,dst=1,timezone_name='America/Los_Angeles')
+        for name in ['America/Los_Angeles','']:
+            state['timezone_name']=name
+            with self.assertRaises(ValueError):native_app.manual_time_epoch(state,QtCore.QTime(2,30),0)
+            self.assertEqual(native_app.manual_time_epoch(state,QtCore.QTime(1,30),0),epoch(2026,3,8,9,30))
+        state.update(epoch=epoch(2026,11,1,18),local_epoch=epoch(2026,11,1,10),timezone_name='America/Los_Angeles')
+        self.assertEqual(native_app.manual_time_epoch(state,QtCore.QTime(1,30),0),epoch(2026,11,1,9,30))
     def test_custom_zone_is_editable_and_all_zones_present(self):
         self.connect();self.assertGreater(self.w.zone.count(),500)
         for name in ['Asia/Kathmandu','Australia/Lord_Howe','Pacific/Chatham','Africa/Casablanca']:self.assertGreaterEqual(self.w.zone.findData(name),0)
