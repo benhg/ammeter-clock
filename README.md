@@ -25,6 +25,7 @@ It does not account for elapsed downtime; R4 can resync over Wi-Fi.
 
 - [Firmware, serial protocol and limitations](firmware/README.md)
 - [Setup app instructions](tools/clock_setup/README.md)
+- [Enclosure OpenSCAD models and wedge support](enclosure/README.md)
 - [Rev 2 design, checks and fabrication files](hardware/rev2/README.md)
 
 The shield uses a customer-installed Pololu U3V16F15 15 V module in U4's socket.
