@@ -94,6 +94,40 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(self.w.tabs.currentWidget(),self.w.flash_page)
         self.assertIn('No clock reply',self.w.notice.text())
 
+    def test_usb_loss_during_calibration_resets_ui_and_allows_reconnect(self):
+        self.connect();self.click(self.w.cal_start)
+        original=self.device.command
+        def lost(_):
+            self.device.close()
+            raise RuntimeError('USB connection lost')
+        self.device.command=lost
+        self.w.poll();self.wait()
+        self.assertIsNone(self.w.state)
+        self.assertFalse(self.w.working)
+        self.assertTrue(self.w.cal_start.isHidden() or not self.w.cal_start.isEnabled())
+        self.assertIn('Calibration cancellation could not be confirmed',self.w.notice.text())
+        self.assertTrue(self.w.refresh_btn.isEnabled())
+        self.device.command=original
+        self.w.refresh();self.wait();self.click(self.w.connect_btn)
+        self.assertIn('Connected',self.w.connection.text())
+    def test_failed_cancel_still_disconnects(self):
+        self.connect();self.click(self.w.cal_start)
+        def fail(_):raise RuntimeError('Clock rejected cancellation')
+        self.device.command=fail
+        self.w.disconnect();self.wait()
+        self.assertIsNone(self.device.serial);self.assertIsNone(self.w.state)
+        self.assertTrue(self.w.refresh_btn.isEnabled())
+    def test_flash_error_consumed_once_and_retry_available(self):
+        self.connect()
+        self.device.close()
+        self.device.job={'state':'error','log':'Upload failed: unplugged'}
+        self.w.after_flash=('scan',None)
+        self.w.poll_job()
+        self.assertIsNone(self.w.after_flash);self.assertIsNone(self.w.state)
+        self.assertIn('failed',self.w.notice.text())
+        self.assertTrue(self.w.refresh_btn.isEnabled())
+        self.w.notice.setText('Retry requested');self.w.poll_job()
+        self.assertEqual(self.w.notice.text(),'Retry requested')
     def test_old_firmware_manual_wifi_still_works(self):
         del self.device.s['wifi_scan_supported'];self.connect();self.assertTrue(self.w.scan_btn.isEnabled());self.assertIn('Update firmware',self.w.scan_btn.text());self.assertTrue(self.w.wifi_save.isEnabled())
 

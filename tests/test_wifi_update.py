@@ -39,7 +39,8 @@ class WifiUpdateTests(unittest.TestCase):
         self.start();self.d.busy=False
         self.row['port']='usb2'
         with patch.object(app.threading,'Thread') as thread:self.d.restore_clock(power_cycled=True)
-        self.assertEqual(thread.call_args.kwargs['args'],('usb2','uno-r4-wifi',True))
+        self.assertEqual(thread.call_args.kwargs['args'][:3],('usb2','uno-r4-wifi',True))
+        self.assertEqual(thread.call_args.kwargs['args'][3]['serial_number'],'original')
         self.d.busy=False;self.row['serial_number']='other'
         with self.assertRaises(RuntimeError):self.d.restore_clock(power_cycled=True)
     def test_restore_checks_versions_and_calibration_before_clearing_record(self):
