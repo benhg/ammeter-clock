@@ -1,4 +1,4 @@
-# Ammeter Clock — native desktop app 0.7.0
+# Ammeter Clock — native desktop app 0.7.1
 
 Qt Widgets application for Windows, macOS and Linux. There is no embedded browser,
 localhost server, HTTP API or browser tab. USB and Arduino CLI operations run in a
@@ -30,7 +30,9 @@ The build writes the explicitly named unsigned-development ZIP into
 1. Plug the Uno into USB. Select its USB device in the **USB connection** panel.
    If clock firmware is already installed, click **Connect** immediately.
 2. First-time setup or updating: use the separate **Install / update firmware** tab.
-   Confirm the Arduino model, install firmware, then refresh USB devices and connect.
+   Confirm the Arduino model and install firmware. The app releases the serial
+   connection and shows Disconnected; reconnect USB if necessary, refresh USB
+   devices, then click Connect.
    The first install downloads Arduino board support. Close other serial applications.
 3. In **Clock**, save a timezone and set computer time, or resume NTP on R4 WiFi.
 4. In **Wi-Fi**, search nearby networks, select one or type a hidden network name.

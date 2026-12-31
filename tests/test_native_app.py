@@ -8,13 +8,13 @@ import native_app
 
 class Device:
     def __init__(self):
-        self.serial=None;self.busy=False;self.commands=[];self.job={'state':'idle','log':''}
+        self.serial=None;self.port=None;self.busy=False;self.commands=[];self.job={'state':'idle','log':''};self.available=True
         import threading
         self.lock=threading.RLock()
         self.s=dict(board='uno-r4-wifi',firmware='0.5.0',epoch=1793241000,local_epoch=1793215800,time_valid=True,source='ntp',manual_override=False,wifi_supported=True,wifi_scan_supported=True,wifi_scan_disconnect_supported=True,timezone_supported=True,test_duration_supported=True,timezone_name="America/Los_Angeles",wifi_connected=True,enabled=True,dac_ready=True,cal_active=False,seconds_enabled=False,offset=-480,dst=1,hour_scale=3719,minute_scale=3413,second_scale=3360)
-    def boards(self):return [dict(port='test',name='Test R4',board='uno-r4-wifi',recognized=True)]
-    def connect(self,port):self.serial=True;return dict(self.s)
-    def close(self):self.serial=None
+    def boards(self):return [dict(port='test',name='Test R4',board='uno-r4-wifi',recognized=True)] if self.available else []
+    def connect(self,port):self.serial=True;self.port=port;return dict(self.s)
+    def close(self):self.serial=None;self.port=None
     def set_timezone(self,name):self.commands.append(dict(action="timezone",name=name));self.s["timezone_name"]=name;return dict(self.s)
     def scan_networks(self):return [dict(ssid='Test WiFi',rssi=-40,open=False),dict(ssid='Open WiFi',rssi=-60,open=True)]
     def command(self,data):
@@ -91,6 +91,46 @@ class NativeTests(unittest.TestCase):
         self.w.refresh();self.wait();self.assertTrue(self.w.connect_btn.isEnabled());self.assertTrue(self.w.flash_btn.isEnabled());self.assertIsNone(self.w.state)
         with patch.object(QtWidgets.QMessageBox,'question',return_value=QtWidgets.QMessageBox.Yes):self.click(self.w.flash_btn)
         self.assertEqual(self.device.commands[-1],('flash','test','uno-r4-wifi'));self.w.poll_job();self.wait();self.assertIn('Refresh USB',self.w.notice.text())
+
+    def test_clock_time_editor_has_room_for_large_font(self):
+        self.connect();self.w.show();self.qt.processEvents()
+        editor=self.w.clock.lineEdit();metrics=editor.fontMetrics()
+        widest=6*max(metrics.horizontalAdvance(str(i)) for i in range(10))+2*metrics.horizontalAdvance(':')
+        self.assertGreaterEqual(editor.contentsRect().height(),metrics.height())
+        self.assertGreaterEqual(editor.contentsRect().width(),widest)
+        self.assertGreaterEqual(self.w.clock.minimumHeight(),metrics.height()+16)
+        self.assertEqual(self.w.clock.displayFormat(),'HH:mm:ss')
+
+    def test_flash_disconnects_and_reconnects_after_port_reappears(self):
+        self.connect()
+        with patch.object(QtWidgets.QMessageBox,'question',return_value=QtWidgets.QMessageBox.Yes):
+            self.click(self.w.flash_btn)
+        self.assertIsNone(self.w.state);self.assertIsNone(self.device.serial)
+        self.assertIn('Disconnected',self.w.connection.text())
+        self.device.available=False;self.w.poll_job();self.wait()
+        self.assertEqual(self.w.connection.text(),'Disconnected')
+        self.assertTrue(self.w.clock.isHidden());self.assertFalse(self.w.disconnect_btn.isEnabled())
+        self.assertFalse(self.w.connect_btn.isEnabled());self.assertTrue(self.w.refresh_btn.isEnabled())
+        self.device.available=True;self.click(self.w.refresh_btn)
+        self.assertTrue(self.w.connect_btn.isEnabled());self.assertEqual(self.w.connection.text(),'Disconnected')
+        self.click(self.w.connect_btn);self.assertIn('Connected',self.w.connection.text())
+
+    def test_refresh_detects_missing_connected_port(self):
+        self.connect();self.device.available=False;self.click(self.w.refresh_btn)
+        self.assertIsNone(self.w.state);self.assertIsNone(self.device.serial)
+        self.assertEqual(self.w.connection.text(),'USB disconnected')
+        self.assertFalse(self.w.connect_btn.isEnabled());self.assertFalse(self.w.disconnect_btn.isEnabled())
+        self.device.available=True;self.click(self.w.refresh_btn);self.click(self.w.connect_btn)
+        self.assertIn('Connected',self.w.connection.text())
+
+    def test_failed_post_flash_action_releases_serial(self):
+        self.device.s['wifi_scan_disconnect_supported']=False;self.connect()
+        with patch.object(QtWidgets.QMessageBox,'question',return_value=QtWidgets.QMessageBox.Yes):self.click(self.w.scan_btn)
+        self.w.poll_job();self.wait()
+        self.assertIsNone(self.w.state);self.assertIsNone(self.device.serial)
+        self.assertIn('Update did not enable Wi-Fi scanning',self.w.notice.text())
+        self.assertTrue(self.w.refresh_btn.isEnabled());self.click(self.w.refresh_btn)
+        self.assertTrue(self.w.connect_btn.isEnabled())
     def test_connect_failure_points_to_install_panel(self):
         self.w.refresh();self.wait()
         def unavailable(_):raise RuntimeError('No clock reply. Install firmware first.')

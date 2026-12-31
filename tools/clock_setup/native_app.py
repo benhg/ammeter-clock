@@ -83,7 +83,18 @@ class Window(QtWidgets.QMainWindow):
         self.time_page,self.time_layout=self.page('Clock')
         clock_row=QtWidgets.QHBoxLayout()
         self.clock=QtWidgets.QTimeEdit();self.clock.setDisplayFormat('HH:mm:ss');self.clock.setWrapping(True);self.clock.setAccessibleName('Clock time')
-        f=self.clock.font();f.setPointSize(32);self.clock.setFont(f);clock_row.addWidget(self.clock)
+        f=self.clock.font();f.setPointSize(32);self.clock.setFont(f)
+        # The native macOS spin-box bezel has a fixed small height, even with a
+        # large font. Use a scalable Qt style for just this unusually large field.
+        if sys.platform=='darwin':
+            style=QtWidgets.QStyleFactory.create('Fusion')
+            if style is not None:style.setParent(self.clock);self.clock.setStyle(style);self.clock.lineEdit().setStyle(style)
+        metrics=self.clock.fontMetrics()
+        digits=max(metrics.horizontalAdvance(str(i)) for i in range(10))
+        self.clock.setMinimumSize(max(self.clock.sizeHint().width(),6*digits+2*metrics.horizontalAdvance(':')+44),
+                                  max(self.clock.sizeHint().height(),metrics.height()+16))
+        self.clock.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Fixed)
+        clock_row.addWidget(self.clock)
         self.clock_placeholder=label('— : — : —');self.clock_placeholder.setFont(f);clock_row.addWidget(self.clock_placeholder)
         self.manual_save=self.button('Save',self.save_manual_time);self.manual_cancel=self.button('Cancel',self.cancel_manual_time)
         clock_row.addWidget(self.manual_save);clock_row.addWidget(self.manual_cancel);clock_row.addStretch();self.time_layout.addLayout(clock_row)
@@ -194,8 +205,16 @@ class Window(QtWidgets.QMainWindow):
         self.password.clear();self.show_password.setChecked(False)
         self.tick_clock();self.render_cal()
     def refresh(self):
-        def done(rows):
+        def work():
+            rows=self.device.boards()
+            # Enumeration can discover USB removal before a serial timeout.
+            lost=bool(self.state and (not self.device.serial or not any(r['port']==self.device.port for r in rows)))
+            if lost:self.device.close()
+            return rows,lost
+        def done(result):
+            rows,lost=result
             previous=self.ports.currentData();self.ports.clear()
+            if lost:self.connection_lost('USB disconnected. Refresh devices and reconnect to the clock.')
             for r in rows:self.ports.addItem(r['name']+' · '+r['port'],r)
             matched=False
             if previous:
@@ -206,7 +225,7 @@ class Window(QtWidgets.QMainWindow):
                     if r.get('recognized'):self.ports.setCurrentIndex(i);break
             self.select_board()
             if not rows:self.notice.setText('No USB device found. Check the data cable, then refresh.')
-        self.run(self.device.boards,done)
+        self.run(work,done)
     def select_board(self):
         row=self.ports.currentData() or {};index=self.boards.findData(row.get('board'))
         if index>=0:self.boards.setCurrentIndex(index)
@@ -406,13 +425,13 @@ class Window(QtWidgets.QMainWindow):
         if not row:self.notice.setText('Refresh USB devices and select the R4 first.');return
         self.handled_job=None
         def done(_):
-            self.state=None;self.clock_epoch=None;self.connection.setText('Updating R4 Wi-Fi module…');self.tabs.setCurrentWidget(self.flash_page)
+            self.mark_disconnected();self.connection.setText('Disconnected · updating Wi-Fi module…');self.tabs.setCurrentWidget(self.flash_page)
         self.run(lambda:self.device.update_wifi(row['port'],retrying=pending),done)
     def restore_wifi(self):
         if QtWidgets.QMessageBox.question(self,'Confirm power cycle','Have you unplugged ALL power for five seconds and reconnected the original R4? Never restore while the board is in ESP download mode.')!=QtWidgets.QMessageBox.Yes:return
         record=getattr(self.device,'wifi_pending',None) or {}
         self.after_flash=('status',);self.flash_port=record.get('port');self.flash_serial=record.get('serial_number');self.flash_board='uno-r4-wifi';self.handled_job=None
-        def done(_):self.state=None;self.connection.setText('Restoring clock firmware…')
+        def done(_):self.mark_disconnected();self.connection.setText('Disconnected · restoring clock firmware…')
         self.run(lambda:self.device.restore_clock(power_cycled=True),done)
     def flash(self,after=None):
         text='Replace the Arduino sketch with clock firmware? Compatible saved calibration and Wi-Fi settings are retained.'
@@ -421,10 +440,10 @@ class Window(QtWidgets.QMainWindow):
         row=self.ports.currentData();board=self.boards.currentData()
         if not row:self.notice.setText('Refresh USB devices and select the clock first.');return
         self.flash_port=row['port'];self.flash_serial=row.get('serial_number');self.flash_board=board;self.after_flash=after;self.handled_job=None
-        def done(_):self.state=None;self.clock_epoch=None;self.connection.setText('Installing firmware…');self.notice.setText('Installing firmware. Keep USB connected.');self.controls()
+        def done(_):self.mark_disconnected();self.connection.setText('Disconnected · installing firmware…');self.notice.setText('Installing firmware. Keep USB connected.');self.controls()
         self.run(lambda:self.device.flash(row['port'],board),done)
     def resume_after_flash(self,action):
-        def work():
+        def reconnect():
             deadline=time.monotonic()+15
             while True:
                 rows=self.device.boards()
@@ -444,6 +463,12 @@ class Window(QtWidgets.QMainWindow):
             status=self.device.set_timezone(action[1])
             if action[0]=='time':status=self.device.command(dict(action='time',epoch=int(time.time())))
             return status
+        def work():
+            try:return reconnect()
+            except Exception:
+                # No successful STATUS/action was rendered; release even a
+                # partially opened port so the user can reconnect manually.
+                self.device.close();raise
         def done(s):
             if action[0]=='scan':self.scan_results(s)
             else:
@@ -456,13 +481,14 @@ class Window(QtWidgets.QMainWindow):
         if job['state']=='running':self.log.setPlainText(job['log']);self.controls()
         elif job['state']=='reconnect' and self.handled_job!=('reconnect',job['log']):
             self.handled_job=('reconnect',job['log'])
-            self.log.setPlainText(job['log']);self.notice.setText('Unplug all power for five seconds, reconnect, then restore clock firmware below.');self.connection.setText('Waiting for power cycle');self.controls()
+            self.mark_disconnected();self.log.setPlainText(job['log']);self.notice.setText('Unplug all power for five seconds, reconnect, then restore clock firmware below.');self.connection.setText('Disconnected · waiting for power cycle');self.controls()
         elif job['state'] in ['done','error'] and self.handled_job!=(job['state'],job['log']):
             self.handled_job=(job['state'],job['log'])
-            self.log.setPlainText(job['log']);self.notice.setText('Firmware installed. Refresh USB devices, then Connect.' if job['state']=='done' else 'Firmware installation failed. See the log.');self.controls()
+            self.mark_disconnected()
+            self.log.setPlainText(job['log']);self.notice.setText('Firmware installed. Reconnect USB if necessary. Refresh USB devices, then click Connect.' if job['state']=='done' else 'Firmware installation failed. See the log.');self.controls()
             after=self.after_flash;self.after_flash=None
             if job['state']=='error':
-                self.mark_disconnected();self.ports.clear();self.controls()
+                self.ports.clear();self.controls()
             if job['state']=='done':
                 if after:self.resume_after_flash(after)
                 else:self.refresh()
